@@ -136,8 +136,11 @@ SlashCmdList["FOREVERENGINE"] = function(msg)
   if Engine.devAlias == nil then Engine.devAlias = sv.foreverEngine.devRaidAlias and true or false end
   if msg == "devalias" then sv.foreverEngine.devRaidAlias = (not sv.foreverEngine.devRaidAlias) or nil end
   local n, g = 0, 0
-  for _, att in pairs(attachments) do
-    if att.active then n = n + 1; if att.kind == "group" then g = g + 1 end end
+  for region, att in pairs(attachments) do
+    -- set up and loaded: a display WeakAuras unloaded (e.g. Load: In Combat after the fight) keeps its setup, unseen
+    -- (one another trigger of it hides still counts)
+    local loaded = not (WA.IsAuraLoaded and region.id) or WA.IsAuraLoaded(region.id) == true
+    if att.active and loaded then n = n + 1; if att.kind == "group" then g = g + 1 end end
   end
   local saved = sv.foreverEngine.devRaidAlias and true or false
   local dev = (saved or Engine.devAlias) and (", DEV raid alias %s%s"):format(saved and "on" or "off",
@@ -950,8 +953,12 @@ end
 -- 'Raid'); raidUnits: the raid set, whose copies are made the first time you are in a raid at safe time and
 -- shown only while you are in one (Engine.GateCopies, where Ignore Self finds you by your GUID: your raid
 -- index moves with the roster). Smart Group's clones in a row keep to your party (Engine.RaidSet).
+-- (tick boxes; GROUP_NEEDS: a box that counts only with its choice made, as WA reads it: 'Include Pets' is
+-- use_includePets and includePets, so a value left behind once the box is cleared, or a ticked box without a
+-- choice, leaves the pets out)
 Engine.GROUP_UNSUPPORTED = { "useClass", "useGroupRole", "useRaidRole", "useUnitName", "useActualSpec", "useHostility",
-  "useMatch_count", "useMatchPerUnit_count", "includePets", "useNpcId", "useArenaSpec" }
+  "useMatch_count", "useMatchPerUnit_count", "use_includePets", "useNpcId", "useArenaSpec" }
+Engine.GROUP_NEEDS = { use_includePets = "includePets" }
 Engine.RAID_UNITS = {}
 for i = 1, 40 do Engine.RAID_UNITS[i] = "raid" .. i end
 function Engine.GroupPattern(op, raw)
@@ -974,7 +981,10 @@ end
 function Engine.GroupTrigger(t, no)
   local scope = t.unit                                   -- "party", "group" (Smart Group) or "raid"
   for _, k in ipairs(Engine.GROUP_UNSUPPORTED) do
-    if t[k] then no(T("option '%s' of a group trigger cannot be expressed by the engine"):format(k)) end
+    local need = Engine.GROUP_NEEDS[k]
+    if t[k] and (not need or t[need]) then
+      no(T("option '%s' of a group trigger cannot be expressed by the engine"):format(k))
+    end
   end
   local pattern
   if t.showClones then
@@ -6984,6 +6994,19 @@ local function ApplySounds(att, region, data, plan)
   if att.soundSig == nil then att.soundFailSig = sig end
 end
 
+-- WeakAuras' repeat of a looping 'On Show' sound (Loop, Repeat After) it began before the engine took that sound
+-- (after a resume, or the options closed, in a fight: WeakAuras draws the display until the fight ends; a sound the
+-- game refused in the fight and took after it): its timer plays past the hook on region.SoundPlay, on and on, so it
+-- stops once the game plays that sound or the engine mutes it (after each ApplySounds). WeakAuras' own loop of a
+-- sound the game does not take (refused, a Sound Kit ID), and other loops, stay.
+function Engine.StopRoutedLoop(att, region, data)
+  local acts = type(data) == "table" and data.actions
+  if att.soundRouted and att.soundRouted.start and type(acts) == "table" and region.soundRepeatTimer
+     and region.soundOptions == acts.start and region.SoundRepeatStop then
+    pcall(region.SoundRepeatStop, region)
+  end
+end
+
 do
   -- ApplySounds outside Apply (a load scan, a roster change): a bug in it is reported once, as Apply's is.
   local function SoundsAgain(region, att)
@@ -6995,6 +7018,7 @@ do
       local handler = geterrorhandler and geterrorhandler()
       if handler then handler("engine (aura sound): " .. tostring(err)) end
     end
+    Engine.StopRoutedLoop(att, region, data)
   end
 
   -- WeakAuras' load scan: the displays whose load state changed, at once, also in combat. Called as the scan
@@ -9446,6 +9470,7 @@ local function ApplyUnguarded(region)
     local handler = geterrorhandler and geterrorhandler()
     if handler then handler("engine (aura sound): " .. tostring(errS)) end
   end
+  Engine.StopRoutedLoop(att, region, data)
   att.rangeSpell = nil
   if WantsRangeGate(data, plan) then
     local spell = RangeSpell(data, plan)
@@ -9887,6 +9912,7 @@ local function RefreshPropertySounds()
     local acts = data and data.actions
     if data and SoundRoutes(plan) and acts and (SoundSource(acts.start) or SoundSource(acts.finish)) then
       pcall(ApplySounds, att, region, data, plan)
+      Engine.StopRoutedLoop(att, region, data)
       SetWarning(att, data.uid, "info", (Engine.Explain(data, plan)))
     end
   end

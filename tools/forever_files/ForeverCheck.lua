@@ -526,11 +526,15 @@ local function AddonVersion()
   return (tostring(v):gsub("%+.*$", ""))
 end
 
+-- the displays the engine draws: set up and loaded (one WeakAuras unloaded, e.g. Load: In Combat after the fight,
+-- keeps its setup but draws nothing; one another trigger of it hides still counts); broken ones whether loaded or not
 local function EngineCounts()
   local n, broken = 0, 0
   local list = WA.ForeverEngineDebug and WA.ForeverEngineDebug() or {}
-  for _, att in pairs(list) do
-    if att.active then n = n + 1 end
+  for region, att in pairs(list) do
+    local id = type(region) == "table" and region.id or nil
+    local loaded = not (WA.IsAuraLoaded and id) or WA.IsAuraLoaded(id) == true
+    if att.active and loaded then n = n + 1 end
     if att.broken then broken = broken + 1 end
   end
   return n, broken

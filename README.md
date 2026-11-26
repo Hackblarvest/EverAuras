@@ -235,6 +235,8 @@ What is lost for engine-driven displays:
     custom *Trigger State Updater*: WeakAuras draws those copies itself, whether the aura is there or not,
     and the game's own drawing of the display then usually shows nothing (keep *Dynamic Information* on the
     Aura trigger, or make the Aura trigger the first one)
+  - Sounds the game plays: it plays them as the aura comes or goes, also while the display's other
+    triggers hide it
 - **Other**
   - The refresh icon on displays other than Icons, Textures and Stop Motions
   - The cooldown swipe, stack count and desaturation on an icon while it shows for the time left (*Remaining
@@ -242,12 +244,20 @@ What is lost for engine-driven displays:
   - *Once* and *Progress* stop motions, ones that start after the first frame or use numbered texture files,
     and a unit's model
   - Actions on aura gain/loss other than sounds
+  - *Loop* and *Repeat After* on a sound: the game plays a sound once as the aura comes or goes. A sound the game
+    does not play stays WeakAuras' own: one given by *Sound Kit ID* (pick a sound file), and every sound of a
+    *Show On: Always* icon or of an icon shown only for the time left. WeakAuras plays those when it shows or hides
+    the display (as it loads, as you take a target, as its other triggers allow), not as the aura comes or goes,
+    and with *Loop* over and over while it shows the display. Silent instead: every sound on a group trigger's
+    display and on a refresh icon without a *Stack Count*, and a refresh icon's *On Hide*
+  - A display that its Load tab loads only in a fight (such as *In Combat*): the game plays its sounds also
+    outside the fight, as they are registered before the fight starts
 
 If you pause EverAuras before a fight and resume it during the fight (Shift-Click on its minimap or Addon
 Compartment icon), the game takes over the displays again only when the fight ends. Until then WeakAuras draws
 them itself: they show whether the aura is there or not, without countdown or stacks, and their sounds do not
-play when the aura comes or goes (an *On Show* sound set to *Loop* keeps repeating after that, until you open
-the options or `/reload` out of combat).
+play when the aura comes or goes (an *On Show* sound set to *Loop* repeats until the fight ends; one that stays
+WeakAuras' own, as above, goes on).
 
 The full research trail — every API flag, probe result and dead end — is in `docs/`.
 
