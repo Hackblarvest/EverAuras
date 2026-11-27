@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.0 (2026-11-29)
+
+- **1.0.** EverAuras is now safe for everyday use: the core has been stable for two weeks without a serious bug
+  report, and what engine-driven displays cannot do yet is listed in the README, sorted by topic. 1.0 does not
+  mean finished: fixes and new things go on from here. Thanks to everyone who reported bugs, asked for features
+  and shared auras along the way: Carl, JakeD, Jax, Johnny, kakkakk, MamboWez, Metz, Solos, Soul and zazomazzo.
+- **A looping *On Show* sound no longer repeats on and on after a fight in which you resumed EverAuras.** When you
+  paused EverAuras before a fight and resumed it during the fight, an *On Show* sound set to *Loop* (*Repeat
+  After*) kept repeating after the fight, until you opened the options or reloaded out of combat. It now stops when
+  the fight ends, as the game takes the sound over or EverAuras silences it. A sound that stays WeakAuras' own,
+  such as one given by *Sound Kit ID*, loops as before (see the README).
+- **A party or raid display whose *Include Pets* box you cleared is engine-driven again.** Once *Include Pets* had
+  been ticked, the display kept its choice of pets after the box was cleared, and the engine read that as pets
+  included and left the display to WeakAuras. It now goes by the box and the choice, as WeakAuras does.
+- **`/ea check` and `/ea engine` no longer count displays WeakAuras has unloaded** as drawn, such as one with
+  *Load: In Combat* after the fight. `/ea check` still counts broken displays, loaded or not.
+- The README's list of what engine-driven displays cannot do now covers sounds: *Loop* and *Repeat After* are not
+  kept; some sounds stay WeakAuras' own (one given by *Sound Kit ID*, and those of a *Show On: Always* icon or of
+  an icon shown only for the time left) and some are silent; and the game plays a display's sounds even while its
+  other triggers hide it, and outside the fight when the display loads only in a fight. The list also names *Main*
+  animations in a group sorted by the time left, and party and raid filters that stay ticked although WeakAuras
+  no longer shows or applies them (such as *Filter by Npc ID* after a change of unit), which keep the display with
+  WeakAuras.
+
 ## 0.9.15-beta (2026-11-25)
 
 - **The border on *Aura(s) Missing* icons now goes with the icon.** On a *missing buff* icon, WeakAuras' border

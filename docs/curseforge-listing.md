@@ -6,10 +6,10 @@ Copy-ready texts for the EverAuras project page. Keep in sync with README.md whe
 
 | Field | Value |
 |---|---|
-| Name | EverAuras |
+| Name | EverAuras - A WeakAuras Fork (CurseForge and Wago; the page addresses and the in-game name stay EverAuras) |
 | Summary | WeakAuras-style auras for WoW Forever that keep working in combat: buffs, debuffs, DoT timer bars, cooldowns, range and resource checks. |
-| Primary category | Combat |
-| More categories | Buffs & Debuffs, Class |
+| Primary category | Buffs & Debuffs |
+| More categories | Class, Boss Encounters, Combat |
 | License | GNU General Public License version 2 (GPLv2) |
 | Source | https://github.com/Hackblarvest/EverAuras |
 | Issues | https://github.com/Hackblarvest/EverAuras/issues |
@@ -27,6 +27,8 @@ Copy-ready texts for the EverAuras project page. Keep in sync with README.md whe
 EverAuras is a WeakAuras-style addon for **World of Warcraft: Forever** that keeps working **in combat**.
 
 Forever runs on the modern engine with its "secret values" system: the moment you enter combat, anywhere (questing, dungeons or raids), aura and cooldown data become unreadable to addons. A plain port of WeakAuras goes blind exactly when you need it. EverAuras hands those displays to the game engine instead, so they keep working.
+
+Since **1.0**, EverAuras is safe for everyday use: the core is stable, and what engine-driven displays cannot do yet is listed in the [README](https://github.com/Hackblarvest/EverAuras#how-it-works).
 
 ### What works in combat
 

@@ -11,9 +11,11 @@ anywhere: questing, dungeons or raids. Ported-as-is, WeakAuras is blind exactly 
 EverAuras is not blind. It never reads the secret data; it hands the display to the game engine
 and lets the client draw it.
 
-> **Status:** beta (0.9.15), built on M33kAuras `fd03b21` (release 5.20.7-rg4-m99) and developed against
-> the Forever *beta* client (interface 16001). Blizzard patches can still break things; please report
-> what you find on [Discord](https://discord.gg/HdRNYvKbY) or in the
+> **Status:** 1.0.0, built on M33kAuras `fd03b21` (release 5.20.7-rg4-m99), for WoW: Forever 1.60.1
+> (interface 16001). Safe for everyday use: the core is stable, and what engine-driven displays cannot do
+> yet is listed under [How it works](#how-it-works). Blizzard patches can still break things: after a
+> patch, `/ea check` tells you whether everything EverAuras needs from the game is still there. Please
+> report what you find on [Discord](https://discord.gg/HdRNYvKbY) or in the
 > [issues](https://github.com/Hackblarvest/EverAuras/issues).
 
 ## What works in combat
@@ -167,6 +169,8 @@ What is lost for engine-driven displays:
   - *Finish* in groups sorted by the time left (and *Start* there, when not all children have the same
     *Start*, or with the first child's time-and-stacks text or *Remaining Duration* conditions the row draws,
     other than ones that only colour the `%p` text)
+  - *Main* animations (such as *Pulse*) in a group sorted by the time left: WeakAuras plays them on the child's
+    own display, which is hidden while the game draws the row
   - The rotation and colour of *Start* and *Finish* animations, and any timed in % of progress (*Time in:
     Relative*)
 - **Borders, glows and other sub-elements**
@@ -206,10 +210,15 @@ What is lost for engine-driven displays:
     different spells
 - **Party and raid auras** (group triggers)
   - *Unit Count* other than '> 0' and '< 100%', *Remaining Time*, *Stack Count* and conditions on stacks or
-    the time left, the class / role / name / hostility filters, *Include Pets*, *Match Count*, sounds on a
-    *Unit Count* on *Raid* or *Smart Group* in a raid and on *Auto-Clone* for *All* members, and *Auto-Clone*
-    for *All* members other than on icons, textures and stop motions in a Dynamic Group without *Group by
-    Frame* or with *Group by Frame: Unit Frames*
+    the time left, the class / role / name / hostility filters, *Include Pets*, *Match Count*, *Match Count
+    per Unit*, sounds on a *Unit Count* on *Raid* or *Smart Group* in a raid and on *Auto-Clone* for *All*
+    members, and *Auto-Clone* for *All* members other than on icons, textures and stop motions in a Dynamic
+    Group without *Group by Frame* or with *Group by Frame: Unit Frames*
+  - A filter that stays ticked although WeakAuras no longer shows or applies it, as after an import or a change
+    of unit or *Auto-Clone* mode (*Filter by Specialization*, *Filter by Arena Spec*, *Filter by Npc ID*, *Match
+    Count per Unit*): the display stays with WeakAuras, blind to auras in combat, and its Display tab names the
+    filter (`useActualSpec`, `useArenaSpec`, `useNpcId`, `useMatchPerUnit_count`); a new Aura trigger has none
+    of them
   - A *Unit Count* display in a Dynamic Group with *Group by Frame*, and an *Auto-Clone* one other than for
     *All* in a group with *Group by Frame: Nameplates* or *Custom Frames*: nothing is drawn (with *Custom
     Frames*, usually: it depends on your anchor code)
@@ -248,8 +257,8 @@ What is lost for engine-driven displays:
     does not play stays WeakAuras' own: one given by *Sound Kit ID* (pick a sound file), and every sound of a
     *Show On: Always* icon or of an icon shown only for the time left. WeakAuras plays those when it shows or hides
     the display (as it loads, as you take a target, as its other triggers allow), not as the aura comes or goes,
-    and with *Loop* over and over while it shows the display. Silent instead: every sound on a group trigger's
-    display and on a refresh icon without a *Stack Count*, and a refresh icon's *On Hide*
+    and with *Loop* over and over while it shows the display. Silent instead: a sound the game does not play on a
+    group trigger's display, every sound on a refresh icon without a *Stack Count*, and a refresh icon's *On Hide*
   - A display that its Load tab loads only in a fight (such as *In Combat*): the game plays its sounds also
     outside the fight, as they are registered before the fight starts
 
