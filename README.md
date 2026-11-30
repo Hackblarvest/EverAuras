@@ -46,12 +46,13 @@ and lets the client draw it.
 | **Resource bars and text** (mana, rage, energy), plus *hide while full*, *hide at or above / below X%* (a "LOW MANA" text, also on Textures and Progress Textures) and *colour below a threshold* | The values are secret, even your mana out of combat. The engine draws them, and `UnitPowerPercent` with a curve lets the game make the comparison and hand back a secret alpha or colour. |
 | **Five Second Rule** timer for mana users | Started by your own mana-costing casts (spell id and cost are readable); regen resumes exactly 5 s later. |
 | **Debuffs on you** (Weakened Soul, Forbearance, Recently Bandaged ...) | Blizzard does not let addons pick debuffs on friendly units by spell while auras are secret, so a per-spell filter can never match in combat; EverAuras says so. Optionally it learns the debuff's fingerprint (duration, dispel type and the flags Blizzard does allow) the first time it lands on you and matches on that, marked as an approximation. |
-| **Auras by dispel type** — *a poison on me*, *a Magic debuff on me*, *a Magic buff on my target* (Purge / Dispel Magic), *stealable*, *boss debuff*, *cast by a player* — without naming a spell | The trigger's *Debuff Type*, *Is Stealable*, *Is Boss Debuff* and *Cast by Player* become the aura container's dispel-type and flag filters, which Blizzard applies to every aura, also to debuffs on you. The engine draws the matching aura with its own icon. |
+| **Auras by dispel type** — *a poison on me*, *a Magic debuff on me*, *a Magic buff on my target* (Purge / Dispel Magic), *stealable*, *boss debuff*, *cast by a player* — without naming a spell | The trigger's *Debuff Type*, *Is Stealable*, *Is Boss Debuff* and *Cast by a Player Character* become the aura container's dispel-type and flag filters, which Blizzard applies to every aura, also to debuffs on you. The engine draws the matching aura with its own icon. |
 | **Sounds on show / hide** that play when the aura comes or goes, also in combat | An engine-driven display's WeakAuras state never changes, so its sounds are handed to the game (`C_UnitAuras.AddAuraSound`), which plays them itself when the aura is added or removed. Sounds need spell ids: displays by dispel type use the spell lists taken from the game's own spell tables (`tools/gen_dispel_data.py`, `ForeverDispelData.lua`) plus every typed aura EverAuras could read out of combat. The game clears them on a `/reload` (EverAuras checks, and removes any it finds kept), and takes new ones at once, also in combat and in instances; should it refuse one in a fight, the display keeps the ones it has and asks again later. |
 | **Countdown numbers on aura icons** match Blizzard's buff frame | The Cooldown swipe's own numbers round up; aura icons get a countdown formatter that rounds down like the buff frame (minutes over 90 s). Spell cooldown icons keep the action-bar style. |
 | **Masque** can stay loaded — it only matters for Icons: an Icon can be engine-driven once it, or all of EverAuras, is disabled in Masque's *Skin Settings* (then `/reload`) | Masque skins only Icons, and its skin sits on WeakAuras' own button, which the engine's icon is not. An Icon that Masque does skin stays with WeakAuras, blind to auras in combat, and says so on its Display tab. |
 | **Imports** from WeakAuras, M33kAuras and **ForeverAuras**, also auras whose custom code calls old API names (`GetItemInfo`, `GetSpellInfo`, `GetSpellCooldown`, `GetCurrencyInfo` ...) | The Forever client ships no deprecated-API fallbacks. Inside aura code only, a missing old name falls back to its modern `C_Item` / `C_Spell` / `C_CurrencyInfo` home with the old return values; a real global always wins. Auras exported from current M33kAuras (internal version 90) import too. ForeverAuras strings (their own data version 91) are brought onto EverAuras' data at import: their aura trigger becomes the Aura trigger (drawn by the engine), their flow groups Dynamic Groups, their class load *Class*, and conditions on a resource percentage the power gate; one chat line names what has no counterpart here. Only the aura data is translated. |
 | Spell usable (incl. reactive abilities such as Overpower or Mongoose Bite), in range, item cooldowns, casts, swing timers | Plain readable data. |
+| **Crowd Controlled** — a display while you are stunned, feared, silenced, rooted or otherwise crowd controlled, with the game's own text (`%n`: "Stunned", "Rooted" ...), the spell, its icon and the time left (swipe, bar, `%p`) | The game keeps the details of a crowd control secret from addons, but not how many are on you. The trigger hands the details to the display as they are, the time left as the game's duration object, so nothing is compared. Which kind of crowd control it is cannot be read: with *Specific Type* ticked the display does not show, whatever type or *Interrupt School* you pick, and with *Inverse* it shows only while no crowd control is on you. Conditions on *Specific Type*, *Interrupt School*, *Name* (the game's text), *Spell Name*, *Spell Id*, *Remaining Duration* or *Total Duration* do not match. |
 | Everything **M33kAuras** brings to Forever: Talent, Game Mode (PvE, PvP, RP, Hardcore), PvP Flagged and On Taxi loads; Talent Known, Character Stats, Health, Totem and Threat triggers; an encounter browser for Forever's dungeons and raids; a list of the auras, cooldowns and casts Blizzard keeps readable in combat (*Browse never-secret auras*) | Upstream's own Forever support. EverAuras is rebuilt on top of it (`tools/UPSTREAM`), and its patches only add what upstream does not do. |
 
 
@@ -210,15 +211,12 @@ What is lost for engine-driven displays:
     different spells
 - **Party and raid auras** (group triggers)
   - *Unit Count* other than '> 0' and '< 100%', *Remaining Time*, *Stack Count* and conditions on stacks or
-    the time left, the class / role / name / hostility filters, *Include Pets*, *Match Count*, *Match Count
-    per Unit*, sounds on a *Unit Count* on *Raid* or *Smart Group* in a raid and on *Auto-Clone* for *All*
-    members, and *Auto-Clone* for *All* members other than on icons, textures and stop motions in a Dynamic
-    Group without *Group by Frame* or with *Group by Frame: Unit Frames*
-  - A filter that stays ticked although WeakAuras no longer shows or applies it, as after an import or a change
-    of unit or *Auto-Clone* mode (*Filter by Specialization*, *Filter by Arena Spec*, *Filter by Npc ID*, *Match
-    Count per Unit*): the display stays with WeakAuras, blind to auras in combat, and its Display tab names the
-    filter (`useActualSpec`, `useArenaSpec`, `useNpcId`, `useMatchPerUnit_count`); a new Aura trigger has none
-    of them
+    the time left, the class / role / name / hostility filters and *Include Pets* with a choice made, *Match
+    Count* and *Match Count per Unit* with a count, sounds on a *Unit Count* on *Raid* or *Smart Group* in a raid
+    and on *Auto-Clone* for *All* members, and *Auto-Clone* for *All* members other than on icons, textures and
+    stop motions in a Dynamic Group without *Group by Frame* or with *Group by Frame: Unit Frames*. A filter
+    WeakAuras itself does not apply (ticked without a choice or a count, or left ticked where WeakAuras no longer
+    shows it, such as *Filter by Npc ID* after a change of unit) does not keep a display with WeakAuras
   - A *Unit Count* display in a Dynamic Group with *Group by Frame*, and an *Auto-Clone* one other than for
     *All* in a group with *Group by Frame: Nameplates* or *Custom Frames*: nothing is drawn (with *Custom
     Frames*, usually: it depends on your anchor code)
@@ -247,26 +245,35 @@ What is lost for engine-driven displays:
   - Sounds the game plays: it plays them as the aura comes or goes, also while the display's other
     triggers hide it
 - **Other**
+  - On an Aura trigger, *Name Pattern Match* with a pattern (on every *Show On*), *Auto-Clone* on one unit
+    (WeakAuras ignores it on *Aura(s) Missing*), and *Ignored Name(s)*, *Ignored Exact Spell ID(s)*, *Total
+    Time*, *Tooltip Pattern Match* and *Tooltip Value* where WeakAuras checks them (*Aura(s) Found*, and party
+    and raid auras): the display stays with WeakAuras, and its Display tab names the option by its key
+    (`useNamePattern`, `showClones`, `useIgnoreName`, `useIgnoreExactSpellId`, `useTotal`, `use_tooltip`,
+    `use_tooltipValue`)
   - The refresh icon on displays other than Icons, Textures and Stop Motions
   - The cooldown swipe, stack count and desaturation on an icon while it shows for the time left (*Remaining
     Time*, also in the "missing or about to run out" icon)
   - *Once* and *Progress* stop motions, ones that start after the first frame or use numbered texture files,
     and a unit's model
   - Actions on aura gain/loss other than sounds
-  - *Loop* and *Repeat After* on a sound: the game plays a sound once as the aura comes or goes. A sound the game
-    does not play stays WeakAuras' own: one given by *Sound Kit ID* (pick a sound file), and every sound of a
-    *Show On: Always* icon or of an icon shown only for the time left. WeakAuras plays those when it shows or hides
-    the display (as it loads, as you take a target, as its other triggers allow), not as the aura comes or goes,
-    and with *Loop* over and over while it shows the display. Silent instead: a sound the game does not play on a
-    group trigger's display, every sound on a refresh icon without a *Stack Count*, and a refresh icon's *On Hide*
+  - *Loop* and *Repeat After* on a sound: the game plays a sound once as the aura comes or goes. Not played at
+    all: a sound given by *Sound Kit ID* (pick a sound file), every sound of an icon shown only for the time left
+    (no aura event marks the moment the time left crosses the limit), a sound the game does not play on a group
+    trigger's display, every sound on a refresh icon without a *Stack Count*, and a refresh icon's *On Hide*. A
+    *Show On: Always* icon keeps WeakAuras' own sounds, *Loop* included: WeakAuras plays them when it shows or
+    hides the display (as it loads, as you take a target, as its other triggers allow), not as the aura comes or
+    goes
+  - The *On Show* sound of the "missing or about to run out" icon as the aura starts to run out: the game plays
+    it only as the aura goes
   - A display that its Load tab loads only in a fight (such as *In Combat*): the game plays its sounds also
     outside the fight, as they are registered before the fight starts
 
 If you pause EverAuras before a fight and resume it during the fight (Shift-Click on its minimap or Addon
 Compartment icon), the game takes over the displays again only when the fight ends. Until then WeakAuras draws
 them itself: they show whether the aura is there or not, without countdown or stacks, and their sounds do not
-play when the aura comes or goes (an *On Show* sound set to *Loop* repeats until the fight ends; one that stays
-WeakAuras' own, as above, goes on).
+play when the aura comes or goes (an *On Show* sound set to *Loop* repeats until the fight ends; on a *Show On:
+Always* icon, whose sounds stay WeakAuras' own, it goes on).
 
 The full research trail — every API flag, probe result and dead end — is in `docs/`.
 

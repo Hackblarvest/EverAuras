@@ -113,6 +113,11 @@ C.FEATURES = {
   { name = "Cooldowns and bars in combat (WeakAuras' own)", items = {
       "f:C_Spell.GetSpellCooldownDuration", "r:has.SetCooldownFromDurationObject", "r:has.SetTimerDuration",
       "f:C_CurveUtil.EvaluateColorValueFromBoolean" } },
+  -- WeakAuras' Crowd Controlled trigger as EverAuras patches it (engine_hunks.PROTOTYPES_HUNKS): the loss-of-control
+  -- entries are counted, secret ones handed on as they are, and the time left comes as the game's duration object
+  { name = "Crowd Controlled in combat (WeakAuras' own)", items = {
+      "f:C_LossOfControl.GetActiveLossOfControlDataCount", "f:C_LossOfControl.GetActiveLossOfControlData",
+      "f:C_LossOfControl.GetActiveLossOfControlDuration", "f:hasanysecretvalues", "e:LOSS_OF_CONTROL_UPDATE" } },
 }
 
 ---------------------------------------------------------------------------- the hidden containers
@@ -526,15 +531,18 @@ local function AddonVersion()
   return (tostring(v):gsub("%+.*$", ""))
 end
 
--- the displays the engine draws: set up and loaded (one WeakAuras unloaded, e.g. Load: In Combat after the fight,
--- keeps its setup but draws nothing; one another trigger of it hides still counts); broken ones whether loaded or not
+-- the displays the engine draws now (the engine's own rule, Engine.DrawnNow: set up, loaded and shown by WeakAuras, so not
+-- one unloaded, e.g. Load: In Combat after the fight, nor one another trigger of it hides); broken ones whether loaded or not
 local function EngineCounts()
   local n, broken = 0, 0
+  local E = Engine()
+  local drawn = E and E.DrawnNow
   local list = WA.ForeverEngineDebug and WA.ForeverEngineDebug() or {}
   for region, att in pairs(list) do
-    local id = type(region) == "table" and region.id or nil
-    local loaded = not (WA.IsAuraLoaded and id) or WA.IsAuraLoaded(id) == true
-    if att.active and loaded then n = n + 1 end
+    if drawn then
+      local ok, yes = pcall(drawn, region, att)
+      if ok and yes then n = n + 1 end
+    end
     if att.broken then broken = broken + 1 end
   end
   return n, broken

@@ -69,10 +69,14 @@ local UNIT_OK = { player = true, target = true, focus = true, pet = true }
 for i = 1, 4 do UNIT_OK["party" .. i] = "group" end
 for i = 1, 40 do UNIT_OK["raid" .. i] = "group" end
 local MODE = { showOnActive = "active", showOnMissing = "missing", showAlways = "always" }
+-- Aura trigger options the engine cannot express, each refused only where WeakAuras applies it
+-- (Engine.OPTION_APPLIES): a box WeakAuras ignores has no effect there either. Not among them: Fetch Tooltip
+-- Information and Fetch Affected/Unaffected Names, which only add texts and conditions (BuffTrigger2.lua:3232,
+-- 3251, 3390-3419, 3611-3628), the Unit Count (Engine.GroupTrigger's), and use_npcId / use_unitName, settings of
+-- other trigger types that BuffTrigger2.lua never reads.
 local UNSUPPORTED = {
   "useNamePattern", "useIgnoreName", "useIgnoreExactSpellId",
-  "useTotal", "use_tooltip", "fetchTooltip", "use_unitName", "use_npcId",
-  "useAffected", "showClones", "useGroup_count",
+  "useTotal", "use_tooltip", "use_tooltipValue", "showClones",
 }
 
 -- Aura properties Blizzard's containers filter on for EVERY aura (not identity filters, so the rule that
@@ -122,6 +126,33 @@ function Engine.IsAvailable()
 end
 
 ---------------------------------------------------------------------------- kill switch
+-- What '/ea engine' (/faengine) and '/ea check' (ForeverCheck.lua) count as drawn: a display the engine has set up
+-- (att.active) that WeakAuras loads and shows now. The engine's frames hang inside the display's region, which WeakAuras
+-- hides (Collapse: region.toShow false) when it unloads the display (e.g. Load: In Combat after the fight), when another
+-- trigger of it says no, and when the unit its Aura trigger watches is not there (no target, focus or pet, nobody behind
+-- party2): the Aura triggers the engine draws report true only while their unit exists, as WeakAuras' own do without
+-- 'Show If Unit Does Not Exist' (BuffTrigger2.lua:1604-1605; UpdateDelegatedState in engine_hunks.py). toShow is
+-- WeakAuras' own flag, set plainly by its Expand / Collapse, never a secret. Two kinds hang elsewhere: a child of a group
+-- sorted by the time left is drawn in the group's row, which WeakAuras shows while it shows any child of the group; and
+-- copies on the members' unit frames follow the members and the display's load, not its other triggers
+-- (Engine.GateCopies; only while the display draws copies: att.copyLayout outlives them). A child on standby in a sorted
+-- row is not counted, though the row keeps its spells (Dyn.Members): WeakAuras does not load it, and until it first loads
+-- it has no region, so nothing of the engine's to count.
+function Engine.DrawnNow(region, att)
+  if not (type(att) == "table" and att.active and type(region) == "table") then return false end
+  if WA.IsAuraLoaded and region.id and WA.IsAuraLoaded(region.id) ~= true then return false end
+  local st = att.sortHidden and att.dyn
+  if type(st) == "table" and type(st.gp) == "table" and st.gp.sorted then
+    for _, id in ipairs(st.gp.ids or {}) do
+      local r = Private.regions[id] and Private.regions[id].region
+      if type(r) == "table" and rawget(r, "toShow") == true then return true end
+    end
+    return false
+  end
+  if att.kind == "copies" and att.copyLayout == "frame" then return true end
+  return rawget(region, "toShow") == true
+end
+
 -- First in the file, so it is there even when a new game build stops the rest of the file part way.
 -- '/ea engine on|off' says the same.
 SLASH_FOREVERENGINE1 = "/faengine"
@@ -137,10 +168,7 @@ SlashCmdList["FOREVERENGINE"] = function(msg)
   if msg == "devalias" then sv.foreverEngine.devRaidAlias = (not sv.foreverEngine.devRaidAlias) or nil end
   local n, g = 0, 0
   for region, att in pairs(attachments) do
-    -- set up and loaded: a display WeakAuras unloaded (e.g. Load: In Combat after the fight) keeps its setup, unseen
-    -- (one another trigger of it hides still counts)
-    local loaded = not (WA.IsAuraLoaded and region.id) or WA.IsAuraLoaded(region.id) == true
-    if att.active and loaded then n = n + 1; if att.kind == "group" then g = g + 1 end end
+    if Engine.DrawnNow(region, att) then n = n + 1; if att.kind == "group" then g = g + 1 end end   -- drawn now
   end
   local saved = sv.foreverEngine.devRaidAlias and true or false
   local dev = (saved or Engine.devAlias) and (", DEV raid alias %s%s"):format(saved and "on" or "off",
@@ -941,6 +969,79 @@ local function HasEntries(on, list)
   return false
 end
 
+-- WeakAuras' own rules for whether an Aura trigger option takes effect on Forever, where IsRetail and
+-- IsCataOrMistsOrRetail are false and IsForever is true (M33kAuras Init.lua:390-399, 451-536), from
+-- BuffTrigger2.lua (BuffTrigger.Add, createScanFunc). A box WA ignores (one its options hide for this unit,
+-- Show On or Auto-clone mode that stayed ticked, or one ticked without its value) has no effect in WA either,
+-- so it does not keep a display from the engine.
+-- IsGroupTrigger (BuffTrigger2.lua:200-203): a unit setting that matches several units
+function Engine.IsGroupTrigger(t)
+  local u = t.unit or "player"
+  return u == "group" or u == "party" or u == "raid" or u == "boss" or u == "nameplate" or u == "arena" or u == "multi"
+end
+-- CanHaveMatchCheck (209-221): whether WA checks each match (stack count, time, the property, ignore, total and
+-- tooltip filters): always on several units; on one unit on Found and Match Count, on Always only with
+-- Auto-clone, never on Missing
+function Engine.CanHaveMatchCheck(t)
+  if Engine.IsGroupTrigger(t) then return true end
+  local s = t.matchesShowOn
+  if s == "showOnMissing" then return false end
+  if s == "showOnActive" or s == "showOnMatches" or not s then return true end
+  return t.showClones and true or false
+end
+-- option -> function(t, cmc), true where WA applies the option (cmc: Engine.CanHaveMatchCheck(t)); the keys
+-- are UNSUPPORTED's and Engine.GROUP_UNSUPPORTED's
+Engine.OPTION_APPLIES = {
+  -- 2804-2806, 2936-2958: on every Show On, not only where matches are checked; an empty pattern passes every
+  -- name. '==' never filters in WA (2939 reads 'not name == x') but is refused all the same: a slip upstream
+  -- may fix
+  useNamePattern = function(t)
+    local op, nm = t.namePattern_operator, t.namePattern_name
+    return (t.useNamePattern and nm and nm ~= "" and (op == "==" or op == "find('%s')" or op == "match('%s')")) and true or false
+  end,
+  -- 2801-2802, 2961-2995
+  useIgnoreName = function(t, cmc)
+    return (cmc and t.unit ~= "multi" and HasEntries(t.useIgnoreName, t.ignoreAuraNames)) and true or false
+  end,
+  useIgnoreExactSpellId = function(t, cmc)
+    return (cmc and t.unit ~= "multi" and HasEntries(t.useIgnoreExactSpellId, t.ignoreAuraSpellids)) and true or false
+  end,
+  -- 2800, 2817-2824 (an empty Total Time reads 0)
+  useTotal = function(t, cmc)
+    return (cmc and t.unit ~= "multi" and t.useTotal and t.total) and true or false
+  end,
+  -- 2798-2799, 2901-2934: only with Fetch Tooltip Information, which by itself adds texts and conditions only
+  -- (3232, 3390-3396, 3611-3628)
+  use_tooltip = function(t, cmc)
+    return (cmc and t.unit ~= "multi" and t.fetchTooltip and t.use_tooltip and t.tooltip_operator and t.tooltip) and true or false
+  end,
+  use_tooltipValue = function(t, cmc)
+    return (cmc and t.unit ~= "multi" and t.fetchTooltip and t.use_tooltipValue and t.tooltipValueNumber
+            and t.tooltipValue_operator and t.tooltipValue) and true or false
+  end,
+  -- 3095 (IsSingleMissing, 205-207): not on one unit's Aura(s) Missing
+  showClones = function(t)
+    return (t.showClones and (Engine.IsGroupTrigger(t) or t.matchesShowOn ~= "showOnMissing")) and true or false
+  end,
+  -- the group filters (Party, Smart Group, Raid), 3171-3182 and 3254, applied per member by TriggerInfoApplies
+  -- (1396-1508); on Forever the role filters count too (3173-3174: IsForever)
+  useClass = function(t) return (t.useClass and t.class) and true or false end,
+  useGroupRole = function(t) return (t.useGroupRole and t.group_role) and true or false end,
+  useRaidRole = function(t) return (t.useRaidRole and t.raid_role) and true or false end,
+  useUnitName = function(t) return (t.useUnitName and t.unitName) and true or false end,   -- "" lets nobody count
+  useHostility = function(t) return (t.useHostility and t.hostility) and true or false end,
+  use_includePets = function(t) return (t.use_includePets and t.includePets) and true or false end,
+  -- 3146-3150 (HasMatchCount, 223-229): an operator and a number
+  useMatch_count = function(t)
+    return (t.useMatch_count and t.match_countOperator and t.match_count and tonumber(t.match_count)) and true or false
+  end,
+  -- 3095-3102, 3163-3169: Auto-clone with Combine Matches Per Unit for Affected or All, an operator and a number
+  useMatchPerUnit_count = function(t)
+    return (t.showClones and t.combinePerUnit and (t.perUnitMode or "affected") ~= "unaffected"
+            and t.useMatchPerUnit_count and tonumber(t.matchPerUnit_count) and t.matchPerUnit_countOperator) and true or false
+  end,
+}
+
 -- Unit 'Party' / 'Smart Group' / 'Raid' without clones: WA shows the display while the number of members
 -- with the aura passes the trigger's Unit Count. Two counts can be drawn, both as copies of the display, one
 -- per member (Engine.ApplyCopies): 'anyone has it' (> 0, >= 1, != 0, > 0%) as Found copies, each showing its
@@ -953,12 +1054,13 @@ end
 -- 'Raid'); raidUnits: the raid set, whose copies are made the first time you are in a raid at safe time and
 -- shown only while you are in one (Engine.GateCopies, where Ignore Self finds you by your GUID: your raid
 -- index moves with the roster). Smart Group's clones in a row keep to your party (Engine.RaidSet).
--- (tick boxes; GROUP_NEEDS: a box that counts only with its choice made, as WA reads it: 'Include Pets' is
--- use_includePets and includePets, so a value left behind once the box is cleared, or a ticked box without a
--- choice, leaves the pets out)
-Engine.GROUP_UNSUPPORTED = { "useClass", "useGroupRole", "useRaidRole", "useUnitName", "useActualSpec", "useHostility",
-  "useMatch_count", "useMatchPerUnit_count", "use_includePets", "useNpcId", "useArenaSpec" }
-Engine.GROUP_NEEDS = { use_includePets = "includePets" }
+-- (the group filters the engine cannot express, each refused only where WA applies it: Engine.OPTION_APPLIES.
+-- Not listed, as WA never applies them to Party, Smart Group or Raid on Forever and its options hide them there:
+-- 'Filter by Specialization' (useActualSpec: Cata, Mists and Retail only, BuffTrigger2.lua:3176), 'Filter by
+-- Arena Spec' (useArenaSpec: Retail and Unit Arena only, 3177) and 'Filter by Npc ID' (useNpcId: Nameplate and
+-- Boss only, 3183).)
+Engine.GROUP_UNSUPPORTED = { "useClass", "useGroupRole", "useRaidRole", "useUnitName", "useHostility",
+  "useMatch_count", "useMatchPerUnit_count", "use_includePets" }
 Engine.RAID_UNITS = {}
 for i = 1, 40 do Engine.RAID_UNITS[i] = "raid" .. i end
 function Engine.GroupPattern(op, raw)
@@ -981,8 +1083,7 @@ end
 function Engine.GroupTrigger(t, no)
   local scope = t.unit                                   -- "party", "group" (Smart Group) or "raid"
   for _, k in ipairs(Engine.GROUP_UNSUPPORTED) do
-    local need = Engine.GROUP_NEEDS[k]
-    if t[k] and (not need or t[need]) then
+    if Engine.OPTION_APPLIES[k](t) then
       no(T("option '%s' of a group trigger cannot be expressed by the engine"):format(k))
     end
   end
@@ -1047,9 +1148,13 @@ local function AnalyseAuraTrigger(t, no, data)
   local mode = MODE[t.matchesShowOn or "showOnActive"]
   if group then mode = (group.pattern == "lacks") and "missing" or "active" end
   if not mode then no(T("'Show On: Match Count' cannot be expressed by the engine")) end
-  -- WeakAuras applies the property options only where it checks matches (Found), like Remaining Time
+  -- WeakAuras applies the property options only where it checks each match, like Remaining Time (Engine.CanHaveMatchCheck,
+  -- BuffTrigger2.lua:2787-2797): on one unit's Aura(s) Found, and on every group trigger, also one drawn for the members
+  -- who lack the aura ('< 100%', Auto-clone 'Unaffected'), where they decide who has it; never on one unit's Aura(s)
+  -- Missing, on Always only with Auto-clone (which keeps the display with WeakAuras)
+  local cmc = Engine.CanHaveMatchCheck(t)
   local props, propsKey, propsText
-  if mode == "active" then props, propsKey, propsText = PropertyFilters(t, no) end
+  if mode and cmc then props, propsKey, propsText = PropertyFilters(t, no) end
   -- no spell list at all: any aura of the filter (and the properties) counts. An EMPTY list is not that:
   -- WeakAuras then matches nothing.
   local nameless = not (t.useName and type(t.auranames) == "table")
@@ -1095,12 +1200,14 @@ local function AnalyseAuraTrigger(t, no, data)
       no(T("'%s' has not been seen as a real aura yet; the engine takes over the first time it is seen out of combat"):format(table.concat(unseen, ", ")))
     end
   end
+  -- the filters the engine cannot express, where WA applies them (Engine.OPTION_APPLIES); a group trigger's
+  -- Auto-clone is Engine.GroupTrigger's, and so is the Unit Count (WA ignores a leftover one on a single unit,
+  -- BuffTrigger2.lua:3129)
+  local groupUnit = t.unit == "party" or t.unit == "group" or t.unit == "raid"
   for _, k in ipairs(UNSUPPORTED) do
-    -- the Unit Count only counts for group triggers (Engine.GroupTrigger reads it and Auto-clone), and WA
-    -- ignores a leftover one on a single unit
-    local groupUnit = t.unit == "party" or t.unit == "group" or t.unit == "raid"
-    local handled = (k == "useGroup_count") or (groupUnit and k == "showClones")
-    if t[k] and not handled then no(T("option '%s' cannot be expressed by the engine"):format(k)) end
+    if not (groupUnit and k == "showClones") and Engine.OPTION_APPLIES[k](t, cmc) then
+      no(T("option '%s' cannot be expressed by the engine"):format(k))
+    end
   end
   if t.ownOnly == false then no(T("'Own Only' set to 'others only' cannot be expressed by the engine")) end
   local rem
@@ -1485,7 +1592,7 @@ end
 -- Masque skins Icon displays only, each in a group of its own. Its skin sits on WeakAuras' button, and the engine's icon is not
 -- that button, so a skinned icon stays with WeakAuras. Disabled in Masque's settings (for the display, or for the whole addon:
 -- Masque passes that on to each display's group) it is a plain icon the engine can draw. Asked once per display and session: a
--- change in Masque counts after a /reload, like '/faengine', since adding a loaded display again does not load its triggers again
+-- change in Masque counts after a /reload, like '/ea engine on|off', since adding a loaded display again does not load its triggers again
 -- (and the status line then says what really happens). The same call as Icon.lua's, so the same group, also for displays that do
 -- not load here, under their own name; with all of the addon off none is needed. Anything unexpected counts as skinned.
 do
@@ -1517,7 +1624,7 @@ function Engine.Classify(data)
   local rt = data and data.regionType
   if not ENGINE_REGIONS[rt] then return nil, { T("the display is not an Icon, a Progress Bar, a Progress Texture, a Texture, a Stop Motion, a Model or a Text") } end
   if rt == "progresstexture" then TextureFollowsAura(data, no) end
-  if not GloballyEnabled() then no(T("the engine is switched off (/faengine on)")) end
+  if not GloballyEnabled() then no(T("the engine is switched off (/ea engine on, then /reload)")) end
   if data.foreverEngine == false then no(T("'Let the game engine draw this aura' is off for this display (Display tab)")) end
   if not Engine.IsAvailable() then no(T("Blizzard_AuraContainer is not available")) end
   if Engine.MasqueSkins(data) then no(T("Masque skins this icon (to let the game engine draw it, disable this display or all of EverAuras in Masque's settings and /reload)")) end
@@ -1814,14 +1921,15 @@ end
 -- C_UnitAuras.AddAuraSound makes the game play a sound itself when an aura is added to or removed from a
 -- unit, also in combat. 'On Show' of a Missing display = the aura was removed, of a Found display = it
 -- was added; 'On Hide' the other way round. Sounds need spell ids (a display that matches by properties
--- has none) and a sound FILE (the game cannot take a Sound Kit ID here).
+-- has none) and a sound FILE (the game cannot take a Sound Kit ID here: ApplySounds mutes one).
 local SOUND_ROUTES = {
   missing = { start = "Removed", finish = "Added" },
   active = { start = "Added", finish = "Removed" },
   count = { missing = { start = "Removed" }, active = { start = "Added" } },   -- a group trigger's Unit Count
 }
 
--- The routes of a plan, or nil: Always shows all the time, so its sounds stay WeakAuras' own.
+-- The routes of a plan, or nil: Always shows all the time, so its sounds stay WeakAuras' own; an icon shown only
+-- for the time left has none either (no aura event marks the time left), and ApplySounds mutes its sounds.
 -- Group triggers play them per member (Engine.SoundTokens): Auto-clone like WA's clones, 'Affected' as a
 -- Found display and 'Unaffected' as a Missing one. A Unit Count shows with the first member who gains (> 0)
 -- or loses (< 100%) the aura and hides with the last, which no aura event marks: 'On Show' only, on each
@@ -2140,9 +2248,49 @@ function Engine.HasNoAuraTrigger(data)
   return true
 end
 
+-- The Display tab's note on WeakAuras' Crowd Controlled trigger (nil for a display without one). The game keeps
+-- loss-of-control data secret from addons (C_LossOfControl.GetActiveLossOfControlData: SecretWhenLossOfControlRestricted),
+-- so the trigger (patched in engine_hunks.PROTOTYPES_HUNKS) shows for any crowd control and cannot tell which kind it
+-- is: with 'Specific Type' it does not show. Its type as upstream's init reads it (Prototypes.lua ["Crowd Controlled"]:
+-- use_controlType, a string controlType, else "STUN"). Without a type, Inverse (use_inverse) shows the display only
+-- while no crowd control is on you, as in WeakAuras; a trigger without Inverse decides the note over one with it.
+-- The conditions on its duration (Remaining Duration, Total Duration) never match while the game's duration object is
+-- secret (the trigger then leaves duration and expirationTime nil).
+function Engine.CrowdControlNote(data)
+  local typed, any, inverse = nil, false, false
+  for _, tr in ipairs(type(data) == "table" and type(data.triggers) == "table" and data.triggers or {}) do
+    local t = type(tr) == "table" and tr.trigger
+    if type(t) == "table" and t.type == "unit" and t.event == "Crowd Controlled" then
+      if t.use_controlType then
+        typed = typed or (type(t.controlType) == "string" and t.controlType or "STUN")
+      elseif t.use_inverse then
+        inverse = true
+      else
+        any = true
+      end
+    end
+  end
+  if typed then
+    return T("|cffff9933Crowd Controlled:|r the game keeps the details of a crowd control secret from addons, so this trigger cannot tell which kind it is. With 'Specific Type' (%s) the display does not show, and with Inverse it shows only while no crowd control is on you. Untick 'Specific Type' to show it for any crowd control, with the game's text, spell, icon and time left.")
+      :format(typed)
+  end
+  if any then
+    return T("|cff33ff99Crowd Controlled:|r shows for any crowd control, with the game's text, spell, icon and time left. The game keeps the details secret from addons, so conditions on the type, school, spell, text or duration cannot match.")
+  end
+  if inverse then
+    return T("|cff33ff99Crowd Controlled:|r with Inverse, shows only while no crowd control is on you.")
+  end
+  return nil
+end
+
 function Engine.Explain(data, plan, reasons)
   if plan == nil and reasons == nil then plan, reasons = Engine.Classify(data) end
+  local cc = Engine.CrowdControlNote(data)
   if not plan and Engine.HasNoAuraTrigger(data) then
+    if cc then
+      -- not "works as it is": the game keeps a crowd control's details secret (Engine.CrowdControlNote)
+      return T("|cff33ff99Nothing to delegate:|r this display has no Aura trigger; the engine only takes over aura displays.") .. " " .. cc, false
+    end
     return T("|cff33ff99Nothing to delegate:|r this display has no Aura trigger. Cooldowns, spell usable / in range, casts and resources are readable in combat on Forever, so it works as it is. The engine only takes over aura displays, which are blind while auras are secret."), false
   end
   if plan then
@@ -2341,10 +2489,11 @@ function Engine.Explain(data, plan, reasons)
     end
     local routes = not plan.group and SoundRoutes(plan) or nil     -- a group trigger's: its Group line (GroupSoundText)
     local actions = data.actions or {}
-    local sounds = {}
+    local sounds, played = {}, false
     for _, when in ipairs({ "start", "finish" }) do
       local src, why = SoundSource(actions[when])
       local label = when == "start" and T("'On Show'") or T("'On Hide'")
+      if src and routes and routes[when] then played = true end
       if src and routes and plan.nameless then
         local _, n, fromTables = SeenIds(plan)
         if n > 0 and fromTables > 0 then
@@ -2371,11 +2520,15 @@ function Engine.Explain(data, plan, reasons)
           routes[when] == "Added" and T("gained") or T("lost"))
       elseif why == "kit" and routes then
         sounds[#sounds + 1] = T("%s uses a Sound Kit ID, which the game cannot play here: pick a sound file"):format(label)
+      elseif (src or why == "kit") and plan.parts and not routes then
+        -- an icon shown only for the time left: muted (ApplySounds)
+        sounds[#sounds + 1] = T("%s sound is not played: no aura event marks the moment the time left crosses the limit"):format(label)
       end
     end
     if #sounds > 0 then
-      txt = txt .. " " .. T("|cff33ff99Sounds:|r %s; the game plays them itself, also in combat."):format(table.concat(sounds, "; "))
-      local note = routes and Engine.SoundLoadNote(data)
+      txt = txt .. " " .. (played and T("|cff33ff99Sounds:|r %s; the game plays them itself, also in combat.")
+                                   or T("|cff33ff99Sounds:|r %s.")):format(table.concat(sounds, "; "))
+      local note = played and Engine.SoundLoadNote(data)
       if note then txt = txt .. " " .. note end
     end
     if plan.stacks or plan.missingPart then
@@ -2480,9 +2633,10 @@ function Engine.Explain(data, plan, reasons)
     if InertConditions(data, plan, "show") then
       txt = txt .. " " .. T("|cffff9933Note:|r an 'Active' condition on an Aura trigger is always true here (WeakAuras sees the engine-driven trigger as always active), so its changes apply all the time.")
     end
-    return txt, true
+    return cc and (txt .. "\n\n" .. cc) or txt, true
   end
-  return T("|cffff8800Not engine-driven|r (blind while auras are secret) because: ") .. table.concat(reasons or {}, "; "), false
+  return T("|cffff8800Not engine-driven|r (blind while auras are secret) because: ") .. table.concat(reasons or {}, "; ")
+    .. (cc and ("\n\n" .. cc) or ""), false
 end
 
 -- Auto-clone 'All': the layout of its copies (Engine.CopyLayout), on which its verdict hangs (Engine.Classify:
@@ -3513,13 +3667,19 @@ do
     RightEdge = { "TopRightCorner", "BOTTOMLEFT", "BottomRightCorner", "TOPRIGHT" },
   }
 
+  -- an edge file as WA takes it (Border.lua: SetBackdrop when LibSharedMedia gives one): a path, or a file ID number (a
+  -- media addon may register it so); its backdrop and our pieces pass either to Texture:SetTexture
+  function Engine.EdgeFile(file)
+    return (type(file) == "string" and file ~= "") or type(file) == "number"
+  end
+
   -- the borders WA draws on the display (switched on, with an edge file), as plain data, in WA's order
   function Engine.BorderSpecs(data)
     local out = {}
     for i, sub in ipairs(data.subRegions or {}) do
       if sub.type == "subborder" and sub.border_visible ~= false and sub.border_edge ~= "None" then
         local okF, file = pcall(LSM.Fetch, LSM, "border", sub.border_edge or "Square Full White")
-        if okF and type(file) == "string" and file ~= "" then
+        if okF and Engine.EdgeFile(file) then
           local c = type(sub.border_color) == "table" and sub.border_color or {}
           out[#out + 1] = { i = i, file = file, size = math.max(1, tonumber(sub.border_size) or 2),
                             offset = tonumber(sub.border_offset) or 0,
@@ -3805,7 +3965,7 @@ do
     for i, sub in ipairs(subs) do
       if type(sub) == "table" and sub.type == "subborder" and sub.border_edge ~= "None" then
         local okF, file = pcall(LSM.Fetch, LSM, "border", sub.border_edge or "Square Full White")
-        if okF and type(file) == "string" and file ~= "" then
+        if okF and Engine.EdgeFile(file) then
           if sub.border_visible ~= false or Engine.SubPropOn(data, i, "border_visible", plan) then return true end
           for _, l in ipairs(type(plan) == "table" and type(plan.looks) == "table" and plan.looks or {}) do
             for _, chg in ipairs(type(l) == "table" and type(l.changes) == "table" and l.changes or {}) do
@@ -5453,6 +5613,13 @@ local function ApplyUnderlayLook(att, region, data, plan, noGlow)
     sh.umodel:SetPoint("TOPLEFT", sh.clip, "TOPLEFT", m, -m)
     sh.umodel:SetPoint("BOTTOMRIGHT", sh.clip, "BOTTOMRIGHT", -m, m)
     Engine.StyleModel(sh.umodel, data)
+    -- its plain sub-texts on a frame of their own above the model (the clip's own texts lie under it), as the Found slot's
+    -- texts frame; created in place, at the display's rect, levelled with the host (Engine.HostLevels)
+    if not sh.utexts then
+      sh.utexts = CreateFrame("Frame", nil, sh.clip)
+      sh.utexts:SetAllPoints(att.host)
+    end
+    Engine.SafeLevel(sh.utexts, att.host:GetFrameLevel() + 2)
     u:SetAlpha(0)
   else
     local tex = DisplayTexture(data, plan.firstId)
@@ -5476,7 +5643,8 @@ local function ApplyUnderlayLook(att, region, data, plan, noGlow)
   end
   MirrorTexts(att, region, data, false)
   -- the plain sub-texts in the clip, with the display for the absent aura (on the host, at WA's place)
-  Engine.HidePlainSubs(att, region, "clip"); Engine.DrawPlainSubs(att, region, data, att.shadows.clip, "uplain", att.host)
+  Engine.HidePlainSubs(att, region, "clip")
+  Engine.DrawPlainSubs(att, region, data, att.shadows.utexts or att.shadows.clip, "uplain", att.host)
   HideStaticDecor(att, region, data, att.isPic or att.isMotion or att.isModel)   -- a Texture's border would frame an empty spot
 end
 
@@ -6627,6 +6795,7 @@ function Engine.HostLevels(a, h)
   end
   Engine.SafeLevel(a.aglow, h + 4)
   if a.shadows.clip then Engine.SafeLevel(a.mglowHolder, h + 2) end
+  Engine.SafeLevel(a.shadows.utexts, h + 2)                  -- a Model's texts in the Missing clip, above the model
   -- the border in the Missing clip (Engine.CopyUnderBorder), above the clip's icon and texts, under its glow
   if a.shadows.clip and a.underBorders then
     for _, b in ipairs(a.underBorders.borders or {}) do Engine.SafeLevel(b.frame, h + 1) end
@@ -6844,7 +7013,9 @@ local function ClearSounds(att)
   att.soundIDs, att.soundSig, att.soundRouted, att.soundFailSig = nil, nil, nil, nil
 end
 
--- WeakAuras' own playback of a routed sound would play at login / reload; skip it while engine-driven.
+-- WeakAuras' own playback of a routed or muted sound (ApplySounds) would play whenever WeakAuras shows or hides the
+-- display (as it loads, as you take a target, as its other triggers allow); skip it while engine-driven. A skipped
+-- 'On Show' starts no Loop either.
 local function HookSoundPlay(att, region)
   if not region.SoundPlay or region.SoundPlay == att.soundWrapper then return end
   local orig = region.SoundPlay
@@ -6890,14 +7061,20 @@ local function ApplySounds(att, region, data, plan)
       end
     end
   end
-  -- no route for a sound that is set (a refresh icon's 'On Hide'), and every sound of a group trigger (also those
-  -- it plays: a failed one stays silent): muted, since WeakAuras' constant state would play it once at load
+  -- muted, since WeakAuras' constant state would play it at load, and with Loop over and over while the display is
+  -- loaded: a sound that is set but has no route (a refresh icon's 'On Hide', every sound of an icon shown only for
+  -- the time left), one given by Sound Kit ID (the game takes files only), and every sound of a group trigger (also
+  -- those it plays: a failed one stays silent). Not on Show On: Always: WeakAuras shows it all the time, so its
+  -- sounds, Loop and all, stay its own.
   local mute, tokens = {}, { plan.unit }
-  if plan.group or plan.missingPart then
+  if plan.mode ~= "always" then
     for _, when in ipairs({ "start", "finish" }) do
       local acts = data.actions and data.actions[when]
-      if type(acts) == "table" and acts.do_sound and acts.sound and (plan.group or not (routes and routes[when])) then
-        mute[when] = true; sig[#sig + 1] = "mute/" .. when
+      if type(acts) == "table" and acts.do_sound and acts.sound then
+        local _, why = SoundSource(acts)
+        if plan.group or not (routes and routes[when]) or why == "kit" then
+          mute[when] = true; sig[#sig + 1] = "mute/" .. when
+        end
       end
     end
   end
@@ -6985,11 +7162,10 @@ local function ApplySounds(att, region, data, plan)
   end
   if t0 then SoundStats(#att.soundIDs, debugprofilestop() - t0) end
   -- a failed registration is tried again (Engine.RetrySounds: after combat, a loading screen, a restriction's
-  -- change or end); a group trigger's sounds are muted either way, so for one that took none; in a fight, any the
-  -- game refused although it took the first (all of them again). Not by a roster change or a load scan that
-  -- leaves the signature as it is (soundFailSig): in a raid that would be 80 refused calls a time.
-  if #ids > 0 and not (att.soundRouted.start or att.soundRouted.finish) then att.soundSig = nil end
-  if plan.group and #ids > 0 and #tokens > 0 and taken == 0 then att.soundSig = nil end
+  -- change or end): for a display whose sounds to route the game took none of (what is muted does not count); in a
+  -- fight, any the game refused although it took the first (all of them again). Not by a roster change or a load
+  -- scan that leaves the signature as it is (soundFailSig): in a raid that would be 80 refused calls a time.
+  if #ids > 0 and #tokens > 0 and taken == 0 then att.soundSig = nil end
   if refused > 0 and not safe then att.soundSig = nil end
   if att.soundSig == nil then att.soundFailSig = sig end
 end
@@ -6997,8 +7173,9 @@ end
 -- WeakAuras' repeat of a looping 'On Show' sound (Loop, Repeat After) it began before the engine took that sound
 -- (after a resume, or the options closed, in a fight: WeakAuras draws the display until the fight ends; a sound the
 -- game refused in the fight and took after it): its timer plays past the hook on region.SoundPlay, on and on, so it
--- stops once the game plays that sound or the engine mutes it (after each ApplySounds). WeakAuras' own loop of a
--- sound the game does not take (refused, a Sound Kit ID), and other loops, stay.
+-- stops once the game plays that sound or the engine mutes it (a Sound Kit ID, an icon shown only for the time left:
+-- ApplySounds), after each ApplySounds. WeakAuras' own loop of a sound the game refused (until it takes it), of a
+-- Show On: Always display, and of other options (a condition's sound) stays.
 function Engine.StopRoutedLoop(att, region, data)
   local acts = type(data) == "table" and data.actions
   if att.soundRouted and att.soundRouted.start and type(acts) == "table" and region.soundRepeatTimer
@@ -8587,7 +8764,16 @@ do
           Engine.ApplyStacks(v, Engine.LookPlan(plan, look), true)
           Engine.ApplyTimeGate(v, Engine.LookPlan(plan, look), true)
           if v.unit ~= plan.unit then v.container:SetUnit(plan.unit); v.unit = plan.unit; v.member = Engine.MemberKey(plan.unit) end
-          ApplySlotLook(v, region, ldata, fg and plan or setmetatable({ noGlow = true }, { __index = plan }))
+          local okL, errL = pcall(ApplySlotLook, v, region, ldata, fg and plan or setmetatable({ noGlow = true }, { __index = plan }))
+          if not okL then
+            -- as the display's own look (ApplyUnguarded): no border of an earlier look stays behind, on this look nor on
+            -- the ones after it, which the error leaves as they were
+            for j = i, MAX_VARIANTS do
+              local vj = att.variants[j]
+              if vj then pcall(Engine.StyleBorders, vj.shadows, nil, nil, nil, nil, nil); vj.borderOn = nil end
+            end
+            error(errL, 0)
+          end
           Levels(v)
           -- the look's stack range: a look shown from 2 stacks up never shows with the aura (Engine.AnimPlan)
           pcall(Engine.ApplyStartAnim, v, region, ldata, Engine.LookPlan(plan, look), plan.unit, true)
@@ -9402,6 +9588,13 @@ local function ApplyUnguarded(region)
   if not okLook and not att.lookWarned then
     att.lookWarned = true
     WA.prettyPrint(("%s: engine look failed: %s"):format(tostring(region.id), tostring(err)))
+  end
+  -- a look that failed part way leaves no border of an earlier look behind, in the slot or the Missing clip, nor for the
+  -- Start or Finish copies (att.borderOn, att.underBorderOn); the next look that works draws it again
+  if not okLook then
+    pcall(Engine.StyleBorders, att.shadows, nil, nil, nil, nil, nil)
+    att.borderOn = nil
+    pcall(Engine.CopyUnderBorder, att, region, nil)
   end
 
   -- Underlay policy: Found = nothing beneath; Always = the WA icon beneath the live aura;

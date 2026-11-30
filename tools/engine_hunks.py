@@ -83,7 +83,8 @@ BUFFTRIGGER2_HUNKS = [
      "  if triggerInfo.groupTrigger and not triggerInfo.engineDelegated then -- Forever: nothing to recheck\n    groupScanFuncs[triggerInfo.unit] = groupScanFuncs[triggerInfo.unit] or {}\n"),
 ]
 
-# Prototypes.lua: the Spell Known helper. Upstream now covers the rest on Forever itself (queued spells
+# Prototypes.lua: the Spell Known helper, and the Crowd Controlled trigger, whose loss-of-control data the game keeps
+# secret (upstream has no secret path for it). Upstream now covers the rest on Forever itself (queued spells
 # 034d0c5, Spell Usable in combat bf5f5b3, %p on secret durations 7584179).
 PROTOTYPES_HUNKS = [
     # Spell Known helper: IsSpellKnown moved to C_SpellBook on Forever
@@ -91,6 +92,99 @@ PROTOTYPES_HUNKS = [
      "local function IsSpellKnownOrOverridesAndBaseIsKnown(spell, pet)\n  if spell == 0 then return false end\n  if Private.ExecEnv.IsSpellKnown(spell, pet) then\n"),
     ("      return IsSpellKnown(baseSpell, pet)\n",
      "      return Private.ExecEnv.IsSpellKnown(baseSpell, pet)\n"),
+    # Crowd Controlled (Prototypes.lua ["Crowd Controlled"], init 8963-9001 at fd03b21): C_LossOfControl.GetActiveLossOfControlData
+    # is SecretWhenLossOfControlRestricted since 70755, always secret for addons except a PvP spectator or commentator
+    # (apidocs lossofcontroldocumentation.lua:10-25, secretpredicatesdocumentation.lua:99-103; only priority and
+    # displayType are NeverSecret, 160-161). Upstream's loop compares data.locType (8976) and adds data.startTime +
+    # data.duration (8982): a Lua error on every LOSS_OF_CONTROL_UPDATE, and the display never shows. A secret entry is
+    # never compared, truth-tested or computed: Any crowd control hands it on (the game's text, the spell's name and
+    # icon by C_Spell.GetSpellName / GetSpellTexture, which take secrets: spelldocumentation.lua:518-533, 595-612), the
+    # time left as the game's duration object (GetActiveLossOfControlDuration, 67-82; HasSecretValues is never secret,
+    # luadurationobjectapidocumentation.lua:350-364), as upstream's Cast does (9200-9245). A Specific Type cannot be
+    # checked, so it does not match and Inverse waits for no crowd control at all ('unknown', as upstream's Totem,
+    # 6976-7044). Readable entries (builds before 70755, PvP spectators) take upstream's own lines unchanged. The init
+    # string goes through string.format (8993-8999): no '%' in it.
+    ("          local duration, expirationTime, spellName, icon, spellName, spellId, locType, lockoutSchool, name, _\n"
+     "          for i = 1, C_LossOfControl.GetActiveLossOfControlDataCount() do\n"
+     "            local data = C_LossOfControl.GetActiveLossOfControlData(i)\n"
+     "            if data then\n",
+     "          local duration, expirationTime, spellName, icon, spellName, spellId, locType, lockoutSchool, name, _\n"
+     "          -- Forever: loss-of-control data is secret for addons (SecretWhenLossOfControlRestricted). A secret entry\n"
+     "          -- is never compared or computed: Any crowd control takes it as it is (the game's text, spell and icon, and\n"
+     "          -- the time left from the game's duration object); a Specific Type cannot be checked, so it does not match\n"
+     "          -- and Inverse waits for no crowd control at all (unknown). Readable entries take WeakAuras' own path.\n"
+     "          local durationObject, progressType, unknown = nil, \"timed\", false\n"
+     "          for i = 1, C_LossOfControl.GetActiveLossOfControlDataCount() do\n"
+     "            local data = C_LossOfControl.GetActiveLossOfControlData(i)\n"
+     "            if data and hasanysecretvalues(data.locType, data.lockoutSchool, data.spellID, data.startTime, data.duration) then\n"
+     "              if not use_controlType then\n"
+     "                spellId = data.spellID\n"
+     "                spellName = C_Spell.GetSpellName(data.spellID)\n"
+     "                icon = C_Spell.GetSpellTexture(data.spellID)\n"
+     "                locType = data.locType\n"
+     "                name = data.displayText\n"
+     "                durationObject = C_LossOfControl.GetActiveLossOfControlDuration\n"
+     "                  and C_LossOfControl.GetActiveLossOfControlDuration(\"player\", i)\n"
+     "                if not M33kAuras.IsDurationObject(durationObject) then\n"
+     "                  durationObject = nil\n"
+     "                elseif durationObject:HasSecretValues() then\n"
+     "                  progressType = \"durationObject\"\n"
+     "                else\n"
+     "                  if durationObject:GetTotalDuration() > 0 then\n"
+     "                    duration, expirationTime = durationObject:GetTotalDuration(), durationObject:GetEndTime()\n"
+     "                  end\n"
+     "                  durationObject = nil\n"
+     "                end\n"
+     "                show = true\n"
+     "                break\n"
+     "              end\n"
+     "              unknown = true\n"
+     "            elseif data then\n"),
+    # ... its trigger options say so, in upstream's Totem / Cast style (7064-7069, 9260-9265)
+    ("    args = {\n"
+     "      {\n"
+     "        name = \"controlType\",\n"
+     "        display = L[\"Specific Type\"],\n",
+     "    args = {\n"
+     "      {\n"
+     "        name = \"secretValuesDescription\", -- Forever\n"
+     "        type = \"description\",\n"
+     "        display = \"|cffffd200\" .. L[\"Secret values\"] .. \"|r\",\n"
+     "        text = L[\"On WoW: Forever the game keeps the details of a crowd control secret from addons. This trigger still shows for any crowd control, with the game's text, spell, icon and time left. It cannot check Specific Type, nor the Interrupt School that goes with it: with Specific Type ticked the display does not show, and with Inverse it shows only while no crowd control is on you. Conditions on the type, school, spell, text or duration cannot match.\"],\n"
+     "      },\n"
+     "      {\n"
+     "        name = \"controlType\",\n"
+     "        display = L[\"Specific Type\"],\n"),
+    # ... the duration object stored with the progress type the loop chose (upstream's Cast: 9443-9447, 9456-9458), and
+    # Inverse only where no crowd control is known (9091-9094)
+    ("      {\n"
+     "        name = \"progressType\",\n"
+     "        hidden = true,\n"
+     "        init = \"'timed'\",\n"
+     "        store = true,\n"
+     "        test = \"true\",\n"
+     "      },\n"
+     "      {\n"
+     "        hidden = true,\n"
+     "        test = \"inverse ~= show\",\n"
+     "      },\n",
+     "      {\n"
+     "        name = \"durationObject\", -- Forever: the time left while the game keeps it secret\n"
+     "        hidden = true,\n"
+     "        store = true,\n"
+     "        test = \"true\",\n"
+     "      },\n"
+     "      {\n"
+     "        name = \"progressType\",\n"
+     "        hidden = true,\n"
+     "        init = \"progressType\", -- Forever: 'durationObject' while the time left is secret\n"
+     "        store = true,\n"
+     "        test = \"true\",\n"
+     "      },\n"
+     "      {\n"
+     "        hidden = true,\n"
+     "        test = \"inverse ~= show and not (inverse and unknown)\", -- Forever: Inverse only where no crowd control is known\n"
+     "      },\n"),
 ]
 
 # Options addon. Upstream builds the full spell cache on Forever since a236d29; three Cache.lua hunks make
@@ -440,7 +534,10 @@ CHECKS = {
         "return Private.ExecEnv.IsSpellKnown(baseSpell, pet)",
         'test = "spellname and C_Spell.IsCurrentSpell(spellname)";',
         "local ready = M33kAuras.IsSpellReady(effectiveSpellId) == true",
-        'return M33kAuras.GetDurationObjectValue(remaining, "remaining", formatter)'],
+        'return M33kAuras.GetDurationObjectValue(remaining, "remaining", formatter)',
+        "if data and hasanysecretvalues(data.locType, data.lockoutSchool, data.spellID, data.startTime, data.duration) then",
+        'name = "secretValuesDescription", -- Forever',
+        'test = "inverse ~= show and not (inverse and unknown)"'],
     "M33kAuras/Init.lua": ["M33kAurasSaved.migrationDisabled = true"],
     "M33kAuras/M33kAuras.lua": ["local internalVersion = 90\n",
         '      if M33kAuras.IsForever() then\n        shouldBeLoaded = loadFunc and loadFunc("ScanForLoads_Auras",',

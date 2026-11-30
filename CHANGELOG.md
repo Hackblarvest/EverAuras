@@ -1,5 +1,73 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+- **The *Crowd Controlled* trigger no longer throws Lua errors: it shows for any crowd control, but a display set
+  to a *Specific Type* stays hidden.** The game keeps the details of a crowd control secret from addons, so the
+  trigger ran into Lua errors each time you were stunned, feared, rooted or otherwise crowd controlled (until the
+  game said "There are too many errors in your UI"), and its display never showed (unless set to *Inverse*). It
+  now shows for any crowd control, with the game's own text (`%n`: "Stunned", "Rooted", "Silenced" ...), the
+  spell, its icon and the time left (`%p`, the icon's swipe, bars). The trigger cannot tell which kind of crowd
+  control it is, so a display with *Specific Type* ticked stays hidden, whatever type or *Interrupt School* you
+  pick, and with *Inverse* it shows only while no crowd control at all is on you. The trigger's options and the
+  Display tab say so; untick *Specific Type* to show the display for any crowd control. Conditions on *Specific
+  Type*, *Interrupt School*, *Name* (the game's text), *Spell Name*, *Spell Id*, *Remaining Duration* or *Total
+  Duration* never match.
+- `/ea check` has a new line, *Crowd Controlled in combat (WeakAuras' own)*.
+- **On engine-driven displays, a sound given by *Sound Kit ID* and every sound of an icon shown only for the time
+  left are now silent, instead of playing at the wrong moment, or on and on.** The game cannot play these sounds
+  as the aura comes or goes, so they stayed WeakAuras' own (on party and raid auras they were already silent).
+  WeakAuras played them whenever it showed or hid the display (as it loaded, as you took a target, as its other
+  triggers allowed), never as the aura came or went, and an *On Show* sound set to *Loop* (*Repeat After*)
+  repeated over and over. The Display tab says they are not played. For a *Sound Kit ID*, pick a sound file
+  instead: the game plays it as the aura comes or goes. *Show On: Always* icons keep WeakAuras' own sounds, *Loop*
+  included, as WeakAuras shows them all the time.
+- **A filter that WeakAuras itself ignores no longer keeps a display from the engine.** Until now a ticked box was
+  enough to leave a display to WeakAuras, blind to auras in combat, even where WeakAuras hides the box or does not
+  apply it. Now a filter keeps a display with WeakAuras only where WeakAuras applies it, such as a class chosen
+  under *Filter by Class*, *Ignored Name(s)* on *Aura(s) Found*, or *Name Pattern Match* with a pattern, which
+  WeakAuras checks on every *Show On*; the Display tab still names it, by its key (such as `useClass`). These
+  displays are now engine-driven:
+  - party and raid auras with *Filter by Specialization*, *Filter by Arena Spec*, *Filter by Npc ID* or *Match
+    Count per Unit* left ticked where WeakAuras no longer shows it, as after an import or a change of unit or
+    *Auto-Clone* mode;
+  - a filter ticked without a choice or a value: *Filter by Class*, *Filter by Group Role*, *Filter by Raid Role*,
+    *Filter by Unit Name*, *Filter by Hostility*, *Match Count*, *Match Count per Unit*, *Total Time*, *Name
+    Pattern Match*, *Tooltip Pattern Match* or *Tooltip Value*, and *Ignored Name(s)* or *Ignored Exact Spell
+    ID(s)* with an empty list;
+  - *Ignored Name(s)*, *Ignored Exact Spell ID(s)*, *Total Time*, *Tooltip Pattern Match* and *Tooltip Value* on
+    one unit's *Aura(s) Missing* or *Show On: Always*, *Tooltip Pattern Match* without *Fetch Tooltip
+    Information*, and *Auto-Clone* on one unit's *Aura(s) Missing*;
+  - *Fetch Tooltip Information* and *Fetch Affected/Unaffected Names and Units* by themselves, which only add texts
+    and conditions, and settings left over from another trigger type, such as an NPC ID.
+- Displays that now become engine-driven can lose what the engine cannot do, also out of combat: a `%tooltip1` or
+  `%unaffected` text, for example, stays empty, and conditions on the tooltip's values never match. To keep such a
+  display with WeakAuras, blind to auras in combat as before, turn off *Let the game engine draw this aura* on its
+  Display tab.
+- **Displays for party or raid members who lack an aura now apply *Debuff Type*, *Is Stealable*, *Is Boss Debuff*
+  and *Cast by a Player Character*.** On a *Unit Count* '< 100%' display and on *Auto-Clone* with *Show Matches
+  for: Unaffected*, the engine dropped these filters and drew the wrong members. Now, as in WeakAuras, a member
+  whose aura does not pass them counts as lacking it.
+- **`/ea check` and `/ea engine` count a display as drawn only while WeakAuras shows it.** One that another of its
+  triggers hides no longer counts, nor one whose target, focus or pet is not there, so the numbers change as you
+  take or drop a target. A child of a group sorted by the time left counts while its row shows, and *Auto-Clone*
+  copies on the members' unit frames count while the display is loaded.
+- Borders whose edge a media addon registers by file number now go with the icon too. The engine took only edges
+  given as a file path, so such a border stayed WeakAuras' own: it framed an empty spot while the icon was gone,
+  and an icon packed or sorted in a Dynamic Group had none.
+- On a Model shown while its aura is missing, a text without the aura's values (such as an "E", only possible
+  through an import) now lies above the model instead of under it.
+- The Display tab of a display left to WeakAuras because the engine is switched off now says to type
+  `/ea engine on`, then `/reload` (it named `/faengine on`, without the `/reload` it needs).
+- When the engine fails to draw a display, or one of the looks its conditions on stacks or the time left give it
+  (the chat then says "engine look failed" or "engine stack looks failed"), the border it drew before no longer
+  stays on screen; the next drawing that works brings it back.
+- The README has a new row for the *Crowd Controlled* trigger in its table of what works in combat. Its list of
+  what engine-driven displays cannot do now says which sounds are not played at all (a sound given by *Sound Kit
+  ID*, the sounds of an icon shown only for the time left) and that the "missing or about to run out" icon plays
+  its *On Show* only as the aura goes. It also lists only the filters WeakAuras applies, now including *Name
+  Pattern Match*, *Auto-Clone* on one unit, and the ignore, *Total Time* and tooltip filters.
+
 ## 1.0.0 (2026-11-29)
 
 - **1.0.** EverAuras is now safe for everyday use: the core has been stable for two weeks without a serious bug
