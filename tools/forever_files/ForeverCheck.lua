@@ -83,7 +83,7 @@ C.FEATURES = {
       "r:sorted.anim", "f:C_DurationUtil.CreateDurationTextBinding", "r:anim.SetDurationText.zero" } },
   { name = "Animated glow, Stop Motion and Models", items = {
       "r:anim.SetLooping", "r:anim.FlipBook", "r:anim.CreateMaskTexture", "r:anim.PlayerModel" } },
-  { name = "WeakAuras' border on icons", items = {
+  { name = "WeakAuras' border on icons and bars", items = {
       "f:PixelUtil.GetPixelToUIUnitFactor", "e:UI_SCALE_CHANGED", "e:DISPLAY_SIZE_CHANGED" } },
   { name = "Sounds on aura gain and loss", items = {
       "f:C_UnitAuras.AddAuraSound", "f:C_UnitAuras.RemoveAuraSound", "v:Enum.UnitAuraSoundTrigger.Added",

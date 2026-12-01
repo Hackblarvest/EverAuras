@@ -396,7 +396,8 @@ do
     if n then
       local sub = type(data.subRegions) == "table" and data.subRegions[tonumber(n)]
       if sub and ((sub.type == "subglow" and GLOW_KEYS[key]) or (sub.type == "subtext" and TEXT_KEYS[key])
-                  or (sub.type == "subborder" and BORDER_KEYS[key] and rt == "icon" and not noBorder)) then
+                  or (sub.type == "subborder" and BORDER_KEYS[key] and not noBorder
+                      and (rt == "icon" or (rt == "aurabar" and Engine.BarBorderArea(data, sub))))) then
         return { tonumber(n), key }
       end
       return nil
@@ -2481,9 +2482,12 @@ function Engine.Explain(data, plan, reasons)
         -- no border at all (WA's default for a new aura): none to promise, empty frame or not
         if not Engine.AnyBorder(data, plan) then kept = T("the glow: shown only while the icon is, and animated like WeakAuras' own") end
       elseif data.regionType == "aurabar" then
-        kept = (Engine.AnyBorder(data, plan) and not Engine.InDynRow(data))
-          and T("the bar colours and gradient, the border (also while nothing is drawn), and the glow: shown only while the bar is, and animated like WeakAuras' own (a glow on the bar's fill goes around the whole bar)")
-          or T("the bar colours and gradient, and the glow: shown only while the bar is, and animated like WeakAuras' own (a glow on the bar's fill goes around the whole bar)")
+        -- a group trigger's copies in a row or on unit frames whose border a condition WA applies itself changes: WA's own
+        -- on the display itself (Engine.BarOwnBorder draws none), said as for icons (waBorder)
+        local border = (waBorder and Engine.BorderLive(data, plan)) and waBorder
+          or Engine.BarBorderKept(data, plan, copyLayout == "frame")
+        kept = T("the bar colours and gradient, %sand the glow: shown only while the bar is, and animated like WeakAuras' own (a glow on the bar's fill goes around the whole bar)")
+          :format(border and (border .. ", ") or "")
       end
       txt = T("|cff33ff99Engine-driven:|r the game's aura engine draws this aura, also in combat (unit %s, %s). It %s. Kept: position, size, groups, %%n/%%i texts, static colour/desaturate/zoom, %s; cooldown numbers count like the buff frame. Not available: conditions and texts that read aura state (stacks, remaining, active), and actions on aura gain/loss other than sounds.")
         :format(plan.unit, plan.filterString, T(MODE_TEXT[plan.missingPart and "refresh" or allCopies and "always" or plan.mode]), kept)
@@ -2653,7 +2657,7 @@ function Engine.Explain(data, plan, reasons)
       -- Engine.EmptyGate
       txt = txt .. " " .. T("While no member's copy shows (nobody there to watch, or all of them left out), nothing is drawn at the display's place: WeakAuras' own border, glow and %p/%s texts are hidden there too.")
       if layout == "stack" then
-        txt = txt .. " " .. T("The copies lie on each other, each 5 frame levels above the one before (the top one covers the rest; the display's own texts and border stay above them all), so the display draws above a later display of its group that overlaps it.")
+        txt = txt .. " " .. T("The copies lie on each other, each 5 frame levels above the one before (the top one covers the rest, though on a Progress Bar the others' fills and texts show through its see-through background, and see-through borders grow stronger with every copy shown; what WeakAuras draws itself, such as static texts, stays above them all), so the display draws above a later display of its group that overlaps it.")
       end
       if g.scope == "party" then
         txt = txt .. " " .. T("In a raid it watches your own group of the raid, as WeakAuras' 'Party' does.")
@@ -3698,6 +3702,22 @@ local function HideStaticDecor(att, region, data, withBorder)
   end
 end
 
+-- A Progress Bar that draws its border itself (Engine.BarOwnBorder): WA's own borders on the bar's areas are hidden
+-- while engine-driven (also one on the icon of a bar whose icon is off, which hangs on nothing); one on another
+-- sub-element stays (Engine.BarBorderArea). base: the display's own data (a border is on or off as WA draws it).
+function Engine.HideBarBorders(att, region, base)
+  local ri = 0
+  for i, sub in ipairs(type(base.subRegions) == "table" and base.subRegions or {}) do
+    if type(sub) == "table" and Private.subRegionTypes[sub.type] then
+      ri = ri + 1
+      local live = region.subRegions and region.subRegions[ri]
+      if live and sub.type == "subborder" and sub.border_visible ~= false and Engine.BarBorderArea(base, sub) ~= nil then
+        att.mirrored[ri] = Engine.SubTag(region, i)
+      end
+    end
+  end
+end
+
 -- Border. WA's border is a frame on WA's region, which stays shown while the engine decides what is drawn,
 -- so it framed an empty spot, and in a Dynamic Group the game packs or sorts only the engine's drawing (WA's
 -- frames may not hang on it). A Found icon draws the border itself, inside its aura button, so it goes with
@@ -3741,7 +3761,8 @@ do
     return (type(file) == "string" and file ~= "") or type(file) == "number"
   end
 
-  -- the borders WA draws on the display (switched on, with an edge file), as plain data, in WA's order
+  -- the borders WA draws on the display (switched on, with an edge file), as plain data, in WA's order. area: where a
+  -- Progress Bar's border hangs, its 'Border Anchor' (Engine.BarBorderArea; nil on other displays)
   function Engine.BorderSpecs(data)
     local out = {}
     for i, sub in ipairs(data.subRegions or {}) do
@@ -3752,7 +3773,8 @@ do
           out[#out + 1] = { i = i, file = file, size = math.max(1, tonumber(sub.border_size) or 2),
                             offset = tonumber(sub.border_offset) or 0,
                             color = { tonumber(c[1]) or 1, tonumber(c[2]) or 1, tonumber(c[3]) or 1, tonumber(c[4]) or 1 },
-                            alpha = tonumber(sub.border_alpha) or 1, pp = sub.border_ppscale and true or false }
+                            alpha = tonumber(sub.border_alpha) or 1, pp = sub.border_ppscale and true or false,
+                            area = data.regionType == "aurabar" and tostring(sub.anchor_area or "bar") or nil }
         end
       end
     end
@@ -3763,9 +3785,115 @@ do
     local parts = {}
     for _, b in ipairs(Engine.BorderSpecs(data)) do
       parts[#parts + 1] = table.concat({ b.i, b.file, b.size, b.offset, table.concat(b.color, ","), b.alpha,
-                                         tostring(b.pp) }, "/")
+                                         tostring(b.pp), b.area or "" }, "/")
     end
     return table.concat(parts, ";")
+  end
+
+  -- Progress Bars. WA hangs a bar's border on the area its 'Border Anchor' names (AuraBar.lua AnchorSubRegion, "area"):
+  -- the whole display ('bar', WA's default), the bar beside the icon ('bg', its background), the icon ('icon'), or the
+  -- fill ('fg'), which moves with the time left. The bar's aura button has each of them (the button, the StatusBar, the
+  -- icon, the StatusBar's fill), so the engine draws the border there, where it goes with the aura, the Stack Count
+  -- gates and a packed or sorted row. Returns the area; false where neither draws one (the icon of a bar whose icon is
+  -- off: WA's icon then has no place, AuraBar.lua, and WA's border hangs on nothing); nil for a border on another
+  -- sub-element ('sub.N.tickarea.i', a Tick's area, the only other area WA offers; the Tick is WA's own, shown whenever
+  -- WA shows the display, and keeps a Dynamic Group from packing): it stays WA's own.
+  Engine.BAR_BORDER_AREAS = { bar = true, bg = true, icon = true, fg = true }
+  function Engine.BarBorderArea(data, sub)
+    local area = type(sub) == "table" and sub.anchor_area or "bar"
+    if not Engine.BAR_BORDER_AREAS[area] then return nil end
+    if area == "icon" and not data.icon then return false end
+    return area
+  end
+
+  -- the borders a Progress Bar draws itself (Engine.BorderSpecs with an area the engine has)
+  function Engine.BarBorderSpecs(data)
+    local out = {}
+    for _, b in ipairs(Engine.BorderSpecs(data)) do
+      if Engine.BarBorderArea(data, data.subRegions[b.i]) then out[#out + 1] = b end
+    end
+    return out
+  end
+
+  -- whether a Progress Bar draws its border itself, as a Found icon does (Engine.OwnBorder): bars are Found only
+  -- (FOUND_ONLY). WA's own stays where a condition WA applies itself changes it (Engine.BorderLive), unless the bar is
+  -- packed or sorted in a Dynamic Group, where WA's own is hidden: the row draws it without that condition's changes.
+  function Engine.BarOwnBorder(data, plan)
+    if data.regionType ~= "aurabar" or not plan or plan.mode ~= "active" then return false end
+    if #Engine.BarBorderSpecs(data) == 0 then return false end
+    return not Engine.BorderLive(data, plan) or Engine.InDynRow(data)
+  end
+
+  -- the Display tab's words for a Progress Bar's border, or nil where none shows: the engine's (with the bar), WA's own
+  -- where a condition WA applies itself changes it (outside a row), WA's own on another sub-element (hidden in a row, as
+  -- WA's own sub-elements are there). One that only a look of conditions on stacks or the time left switches on is the
+  -- engine's (a condition WA applies itself that switches one on is live, the first case). A border on the icon of a bar
+  -- whose icon is off frames nothing (Engine.BarBorderArea false): never named. noWAOwn: WA hides the display itself (a
+  -- group trigger's copies on unit frames), so none of WA's own shows.
+  function Engine.BarBorderKept(data, plan, noWAOwn)
+    if not Engine.AnyBorder(data, plan) then return nil end
+    local subs = type(data.subRegions) == "table" and data.subRegions or {}
+    local function EdgeOK(sub)
+      if sub.border_edge == "None" then return false end
+      local okF, file = pcall(LSM.Fetch, LSM, "border", sub.border_edge or "Square Full White")
+      return okF and Engine.EdgeFile(file)
+    end
+    -- the borders that can show at all: switched on, by a condition WA applies itself or by a look, and not on an icon
+    -- that is off
+    local function LookOn(i)
+      for _, l in ipairs(type(plan) == "table" and type(plan.looks) == "table" and plan.looks or {}) do
+        for _, chg in ipairs(type(l) == "table" and type(l.changes) == "table" and l.changes or {}) do
+          if type(chg) == "table" and type(chg.path) == "table" and chg.path[1] == i and chg.path[2] == "border_visible"
+             and chg.value then return true end
+        end
+      end
+      return false
+    end
+    local any = false
+    for i, sub in ipairs(subs) do
+      if type(sub) == "table" and sub.type == "subborder" and Engine.BarBorderArea(data, sub) ~= false and EdgeOK(sub)
+         and (sub.border_visible ~= false or Engine.SubPropOn(data, i, "border_visible", plan) or LookOn(i)) then
+        any = true
+      end
+    end
+    if not any then return nil end
+    local gp = Engine.DynRowPlan(data)
+    local row, live = gp ~= nil, Engine.BorderLive(data, plan)
+    if live and not row then
+      return (not noWAOwn) and T("WeakAuras' own border, as a condition changes it (also while nothing is drawn)") or nil
+    end
+    local ours, waOwn, waRow = false, false, false
+    for _, b in ipairs(Engine.BorderSpecs(data)) do
+      local area = Engine.BarBorderArea(data, subs[b.i])
+      if area then ours = true elseif area == nil and not row then waOwn = true end
+    end
+    -- one off that a look switches on (the looks vary only borders on the bar's own areas, Path), with an edge WA draws:
+    -- drawn by that look, but not in a group sorted by the time left, whose frames all take the first child's own border
+    if not ours and not (gp and gp.sorted) then
+      for i, sub in ipairs(subs) do
+        if type(sub) == "table" and sub.type == "subborder" and Engine.BarBorderArea(data, sub) and EdgeOK(sub) and LookOn(i) then
+          ours = true
+        end
+      end
+    end
+    -- in a row, one off that a condition WA applies itself switches on: the engine draws none (it draws the borders that
+    -- are on) and WA's own is not hidden, so it shows where WA lays the display out, not in the row (HideWASubs)
+    if row then
+      for i, sub in ipairs(subs) do
+        if type(sub) == "table" and sub.type == "subborder" and sub.border_visible == false and Engine.BarBorderArea(data, sub) ~= false
+           and EdgeOK(sub) and Engine.SubPropOn(data, i, "border_visible", plan) then
+          waRow = true
+        end
+      end
+    end
+    if noWAOwn then waOwn, waRow = false, false end
+    local parts = {}
+    if ours then parts[#parts + 1] = T("the border (shown only while the bar is)") end
+    if waOwn then parts[#parts + 1] = T("WeakAuras' own border on another sub-element (also while nothing is drawn)") end
+    if waRow then
+      parts[#parts + 1] = T("WeakAuras' own border where a condition switches it on (where WeakAuras places the display, not in the row, also while nothing is drawn)")
+    end
+    return #parts > 0 and table.concat(parts, T(" and ")) or nil
   end
 
   -- a condition WA applies itself changes a border (the conditions the engine draws as looks, plan.lookConds,
@@ -4073,7 +4201,8 @@ do
     return 1, scale
   end
 
-  local function StyleBorder(b, anchor, under, region, spec)
+  -- w, h: the size of what the border frames, at rest (default: the display's, Engine.BarAreaSize for a bar's areas)
+  local function StyleBorder(b, anchor, under, region, spec, w, h)
     local f = b.frame
     local unit, texScale = Engine.BorderUnit(region, spec.pp)
     local e, off = spec.size * unit, spec.offset * unit
@@ -4083,7 +4212,7 @@ do
     b.under = under
     Engine.BorderLevels({ borders = { b } })
     -- the edges tile as often as WA's backdrop tiles them on a frame of this size
-    local w, h = RegionSize(region)
+    if not (w and h) then w, h = RegionSize(region) end
     local rx = math.max(0, (w + 2 * off) / e * texScale - 2 - C0)
     local ry = math.max(0, (h + 2 * off) / e * texScale - 2 - C0)
     local c = spec.color
@@ -4134,6 +4263,64 @@ do
         if b.under then lv = math.max(lv, b.under:GetFrameLevel() + 1) end
         b.frame:SetFrameLevel(lv)
       end)
+    end
+  end
+
+  -- What a Progress Bar's border hangs on in its aura button (Engine.BarBorderArea): the button (the whole display),
+  -- the StatusBar (the bar beside the icon, as WA's background), the icon, or the StatusBar's fill, which the game
+  -- moves with the time left. att: a slot, a look, a group trigger's copy or a sorted row's frame (each draws the
+  -- bar's pieces in its own button: BuildSlot, Dyn.SortedBarFrame). A group trigger's copy in a row or on unit frames
+  -- has its button at the member's place, but its bar and icon hang on WA's display (BuildSlot): its whole-display
+  -- border hangs there too, with them (a copy at the display's own place covers the display: the same either way).
+  function Engine.BarArea(att, area)
+    local s = att.shadows
+    if area == "bar" then return (att.copyOf and att.region) or att.button end
+    if area == "bg" then return s.bar end
+    if area == "icon" then return s.icon end
+    if area == "fg" and s.bar then return s.bar:GetStatusBarTexture() end
+    return nil
+  end
+
+  -- the plain size of a bar's area at rest, over which WA's backdrop repeats a border's edges (AuraBar.lua: the icon a
+  -- square of the display's shorter side, the bar the rest). The fill counts as the full bar: its edges keep the repeats
+  -- of a full bar as it shrinks, where WA's backdrop repeats them anew (alike for an edge of one colour, WA's default).
+  function Engine.BarAreaSize(region, data, area)
+    local w, h = RegionSize(region)
+    if area == "bar" then return w, h end
+    local is = data.icon and math.min(w, h) or 0
+    if area == "icon" then return math.max(1, is), math.max(1, is) end
+    if tostring(data.orientation or "HORIZONTAL"):find("VERTICAL") then return w, math.max(1, h - is) end
+    return math.max(1, w - is), h
+  end
+
+  -- A Progress Bar's borders in its aura button (specs: Engine.BarBorderSpecs, or nil to hide them), each on its area
+  -- (Engine.BarArea), just above the bar's texts (WA adds a border after the bar's own texts). A border the game will
+  -- not hang on the fill is drawn around the bar instead, and said once. Safe time, or a sorted row's frame being made.
+  local fillRefused = false
+  function Engine.StyleBarBorders(att, region, data, specs)
+    local s = att.shadows
+    s.borders = s.borders or {}
+    for i = 1, math.max(specs and #specs or 0, #s.borders) do
+      local spec, b = specs and specs[i], s.borders[i]
+      local anchor = spec and Engine.BarArea(att, spec.area)
+      if anchor and not b then b = NewBorder(att.button); s.borders[i] = b end
+      if b and anchor then
+        local w, h = Engine.BarAreaSize(region, data, spec.area)
+        local ok, err = pcall(StyleBorder, b, anchor, s.texts, region, spec, w, h)
+        if not ok and spec.area == "fg" and s.bar then
+          if not fillRefused then
+            fillRefused = true
+            local handler = geterrorhandler and geterrorhandler()
+            if handler then handler("engine (a bar's border on its fill, drawn around the bar instead): " .. tostring(err)) end
+          end
+          w, h = Engine.BarAreaSize(region, data, "bg")
+          StyleBorder(b, s.bar, s.texts, region, spec, w, h)
+        elseif not ok then
+          error(err, 0)
+        end
+      elseif b then
+        b.frame:Hide()
+      end
     end
   end
 end
@@ -4296,6 +4483,14 @@ local function ApplyBarLook(att, region, data, plan)
   MirrorTexts(att, region, data, true, plan)
   Engine.HidePlainSubs(att, region); Engine.DrawPlainSubs(att, region, data, s.texts, "plain")   -- with the aura
   ApplyFoundGlow(att, region, data, plan)
+  -- WA's border in the bar's aura button, with the aura (Engine.BarOwnBorder), and WA's own hidden then: also for a
+  -- look (data: the look's, base: the display's own) and a sorted row's frame (the first child's)
+  local own = Engine.BarOwnBorder(data, plan)
+  Engine.StyleBarBorders(att, region, data, own and Engine.BarBorderSpecs(data) or nil)
+  local base = region.id and WA.GetData(region.id) or data
+  if (base == data and own) or (base ~= data and Engine.BarOwnBorder(base, plan)) then
+    Engine.HideBarBorders(att, region, base)
+  end
   pcall(att.button.EnableMouseMotion, att.button, data.useTooltip and true or false)
 end
 
@@ -7854,6 +8049,14 @@ do
 
   -- what a packed child does not show: an icon keeps its border (the engine's, in the aura button)
   function Dyn.PackedHidden(data)
+    -- a bar draws its border in its aura button (Engine.BarOwnBorder): it goes with the bar; one on another sub-element is
+    -- WA's own, hidden here
+    if data.regionType == "aurabar" and #Engine.BarBorderSpecs(data) > 0 then
+      return T("While packed, it shows its border, its %p/%s/%n texts and the static texts the engine draws; other texts are hidden.")
+    end
+    if data.regionType == "aurabar" and #Engine.BorderSpecs(data) == 0 then
+      return T("While packed, its texts other than %p/%s/%n and the static texts the engine draws are hidden.")
+    end
     if data.regionType ~= "icon" then return T("While packed, its border and texts other than %p/%s/%n and the static texts the engine draws are hidden.") end
     if #Engine.BorderSpecs(data) > 0 then
       return T("While packed, it shows its border, its %p/%s texts and the static texts the engine draws; other texts are hidden.")
@@ -7873,7 +8076,11 @@ do
     if gp and gp.sorted then
       local s = T("|cff33ff99Dynamic Group:|r sorted by the time left by the game (%s first), in combat too: the group is drawn as one row of its auras in the look of '%s' (%s). This display itself is not drawn while it is in the row."):format(
         gp.dir == "descending" and T("the most time left") or T("the least time left"), tostring(gp.tpl),
-        gp.kind == "aurabar" and T("the border and texts other than %p/%s/%n and the static texts the engine draws are hidden")
+        gp.kind == "aurabar" and ((#Engine.BarBorderSpecs(WA.GetData(gp.tpl) or {}) > 0
+            and T("its border on every frame; texts other than %p/%s/%n and the static texts the engine draws are hidden"))
+            or (#Engine.BorderSpecs(WA.GetData(gp.tpl) or {}) > 0
+            and T("the border and texts other than %p/%s/%n and the static texts the engine draws are hidden"))
+            or T("texts other than %p/%s/%n and the static texts the engine draws are hidden"))
           or (#Engine.BorderSpecs(WA.GetData(gp.tpl) or {}) > 0 and T("its border on every frame; texts other than %p/%s and the static texts the engine draws are hidden"))
           or T("texts other than %p/%s and the static texts the engine draws are hidden"))
       if gp.time then
@@ -8795,7 +9002,6 @@ do
     if v.underBorders then Engine.BorderLevels(v.underBorders) end   -- a copy's border in its Missing clip ('All', 'Unaffected')
     if not v.button then return end                 -- a Missing copy (Engine.ApplyCopies) has no slot button
     pcall(v.button.SetFrameLevel, v.button, c:GetFrameLevel())
-    Engine.BorderLevels(sh)
     if v.isBar and sh.bar then
       pcall(sh.bar.SetFrameLevel, sh.bar, c:GetFrameLevel() + 1)
       pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
@@ -8806,6 +9012,7 @@ do
       pcall(sh.texClip.SetFrameLevel, sh.texClip, c:GetFrameLevel() + 1)
       pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
     end
+    Engine.BorderLevels(sh)                         -- after: a bar's borders lie just above its texts
   end
 
   local MAX_VARIANTS = 4
@@ -8994,7 +9201,8 @@ do
 
   -- Copies at the display's own place lie on each other: each gets a band of 5 frame levels above the one
   -- before (inside a copy, cooldown, texts, borders and glows reach host + 4), so the top copy covers the
-  -- ones below it whole, and two members' swipes or countdown numbers never draw into each other. The
+  -- ones below it where it is opaque (a bar's see-through background lets their fills and texts show through),
+  -- and two members' swipes or countdown numbers never draw into each other. The
   -- clips built after it take the band from the host, Engine.CopyLevels from the container. Copies in a
   -- row or on unit frames stand apart and keep one level. i: the copy's place in its set (your party's in
   -- its list's order, the raid's raidN = N): the two sets never show together, so each starts at the host.
@@ -9694,7 +9902,6 @@ local function ApplyUnguarded(region)
     SetRemainLevels(att)
     if plan.parts.found and att.button then pcall(att.button.SetFrameLevel, att.button, c:GetFrameLevel()) end
   end
-  Engine.BorderLevels(att.shadows)
   if att.isBar and att.shadows.bar then                  -- keep bar under texts, both above the button
     local sh = att.shadows
     pcall(sh.bar.SetFrameLevel, sh.bar, c:GetFrameLevel() + 1)
@@ -9707,6 +9914,7 @@ local function ApplyUnguarded(region)
     pcall(sh.texClip.SetFrameLevel, sh.texClip, c:GetFrameLevel() + 1)
     pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
   end
+  Engine.BorderLevels(att.shadows)                       -- after: a bar's borders lie just above its texts
   -- the start animation of a Found slot, the finish of a Missing part (each copy has its own)
   local okA, errA = pcall(function()
     Engine.ApplyStartAnim(att, region, ldata, plan, plan.unit, kind == "slot")

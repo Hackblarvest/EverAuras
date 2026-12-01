@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+- **Progress Bars draw WeakAuras' border with the bar: it no longer frames an empty spot while the aura is absent,
+  and bars packed or sorted in a Dynamic Group have one too.** The engine draws the border inside the bar's own
+  aura button, on the part its *Border Anchor* names: *Full Bar*, *Background* (the bar beside the icon), *Icon*,
+  or *Foreground*, which follows the fill as the aura runs out. Your edge, size, offset, colour and *Force pixel
+  perfect scale* are kept, and a condition on stacks or the time left may change its colour, as on icons. Until now
+  WeakAuras' own border stayed where the bar would be while the aura was absent, and packed or sorted bars had
+  none. A border that a condition WeakAuras applies itself changes (outside a packed or sorted Dynamic Group) or
+  switches on, or one on a Tick's area, stays WeakAuras' own; the Display tab says which.
+
 ## 1.1.0 (2026-12-06)
 
 - **The *Crowd Controlled* trigger no longer throws Lua errors: it shows for any crowd control, but a display set
