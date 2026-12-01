@@ -10,6 +10,13 @@
   WeakAuras' own border stayed where the bar would be while the aura was absent, and packed or sorted bars had
   none. A border that a condition WeakAuras applies itself changes (outside a packed or sorted Dynamic Group) or
   switches on, or one on a Tick's area, stays WeakAuras' own; the Display tab says which.
+- **Texts on icons lie above the cooldown swipe, as in WeakAuras.** The `%p` and `%s` texts, time and stacks in one
+  text, and the static texts the engine draws on an icon lay under its cooldown swipe, which darkened them, and
+  under its countdown numbers. Now they lie above both, also the stack count and static texts on the copy a *Start*
+  animation plays, and in Dynamic Groups sorted by the time left, where a *Remaining Duration* colour no longer
+  tints the stack count and static texts. The border lies above the texts, and the glow keeps its place in
+  WeakAuras' list. Texts and borders that stay WeakAuras' own on an engine-driven display lie above the engine's
+  swipe, texts and border.
 
 ## 1.1.0 (2026-12-06)
 

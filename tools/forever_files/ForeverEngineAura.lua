@@ -2946,12 +2946,19 @@ local function BuildSlot(att, region, plan)
       pcall(s.icon.SetTexelSnappingBias, s.icon, 0)
       s.cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
       s.cooldown:SetAllPoints(s.icon)
+      s.cooldown:SetFrameLevel(button:GetFrameLevel() + 1)
       pcall(s.cooldown.SetDrawBling, s.cooldown, false)
       local fmt = Private.ForeverAuraCountdownFormatter()
       if fmt then pcall(s.cooldown.SetCountdownFormatter, s.cooldown, fmt) end
-      s.duration = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      -- the texts above the swipe and its countdown numbers, as WA's sub-texts lie above its cooldown (Icon.lua: the
+      -- cooldown at the icon's level, every sub-element after Background above it): a frame of their own, made here,
+      -- as the bars' (a text on the button can never draw above a child frame); the border lies above them
+      s.texts = CreateFrame("Frame", nil, button)
+      s.texts:SetAllPoints(button)
+      s.texts:SetFrameLevel(button:GetFrameLevel() + 2)
+      s.duration = s.texts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
       s.duration:SetPoint("CENTER")
-      s.count = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      s.count = s.texts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
       s.count:SetPoint("CENTER")
       s.glow = button:CreateTexture(nil, "OVERLAY")   -- the static glow: shown with the button, i.e. the aura
       s.glow:Hide()
@@ -4241,8 +4248,9 @@ do
   end
 
   -- s: the shadows that keep the borders (s.borders); parent: the frame inside the aura button they are made
-  -- in; anchor: what they frame (the icon); under: the frame they sit just above (the cooldown swipe, as in
-  -- WA); region: WA's; specs: Engine.BorderSpecs, or nil to hide them. Safe time only.
+  -- in; anchor: what they frame (the icon); under: the frame they sit just above (the texts frame, which lies above
+  -- the cooldown swipe, as WA's sub-elements lie above its cooldown; the swipe where there is none);
+  -- region: WA's; specs: Engine.BorderSpecs, or nil to hide them. Safe time only.
   function Engine.StyleBorders(s, parent, anchor, under, region, specs)
     s.borders = s.borders or {}
     local n = specs and #specs or 0
@@ -4255,7 +4263,7 @@ do
     end
   end
 
-  -- after the button's frame level was set again: the borders just above the swipe once more
+  -- after the button's frame level was set again: the borders just above the texts (or the swipe) once more
   function Engine.BorderLevels(s)
     for _, b in ipairs(s and s.borders or {}) do
       pcall(function()
@@ -4340,6 +4348,33 @@ local function GlowSub(data)
   end
 end
 
+-- The place of the display's glow (GlowSub) in WA's list of sub-regions (region.subRegions skips unknown types), or nil.
+function Engine.GlowIndex(data)
+  local g = type(data) == "table" and GlowSub(data)
+  if not g then return nil end
+  local ri = 0
+  for _, sub in ipairs(type(data.subRegions) == "table" and data.subRegions or {}) do
+    if type(sub) == "table" and Private.subRegionTypes[sub.type] then
+      ri = ri + 1
+      if sub == g then return ri end
+    end
+  end
+  return nil
+end
+
+-- The level of a glow holder the engine draws a display's glow in: default (just above what it frames), or one below
+-- the level WA's own glow would have among the sub-elements WA keeps (Engine.SubRegionLevels: base + index + 4), so the
+-- glow drawn (the holder + 1) lies where WA's would: above WA's own sub-elements listed before it, under those after it,
+-- as WA orders them. A display's own glows and its looks'; a group trigger's copies keep their bands of 5. a.levelBase:
+-- WA's frame level of the display (ApplyEngineFrameLevels).
+function Engine.GlowLevel(a, default)
+  local o = a.variantOf or a
+  local gi, base = (not a.copyOf) and o.glowIdx, o.levelBase
+  if not (gi and base) then return default end
+  local lift = Engine.BandTop and Engine.BandTop(o) or 0
+  return math.max(default, math.min(base + gi + 3 + lift, 9999))
+end
+
 -- How far a WA glow reaches past the icon: the clip must be that much larger to show it whole.
 local function AnimatedGlowMargin(w, h, sub)
   if not sub then return 0 end
@@ -4358,7 +4393,7 @@ local function GlowHolder(att, key, clip, anchor)
     holder:Hide()
     att[key] = holder
   end
-  holder:SetFrameLevel(clip:GetFrameLevel() + 2)
+  holder:SetFrameLevel(Engine.GlowLevel(att, clip:GetFrameLevel() + 2))
   return holder
 end
 
@@ -5828,7 +5863,7 @@ local function ApplySlotLook(att, region, data, plan)
   -- the border in the aura button, with the aura (WA's own is hidden then); in a sorted row's frame with a
   -- Start in its body, shut with it (Engine.RowRest)
   local own = found and Engine.OwnBorder(data, plan)
-  Engine.StyleBorders(s, att.body or att.button, s.icon, s.cooldown, region, own and Engine.BorderSpecs(data) or nil)
+  Engine.StyleBorders(s, att.body or att.button, s.icon, s.texts or s.cooldown, region, own and Engine.BorderSpecs(data) or nil)
   att.borderOn = own or nil
   local base = found and region.id and WA.GetData(region.id) or data
   local hideWA = found and ((base == data and own) or (base ~= data and Engine.OwnBorder(base, plan)))
@@ -5837,7 +5872,7 @@ local function ApplySlotLook(att, region, data, plan)
   -- (its icon is always there)
   local always = plan.mode == "always"
   if not always then Engine.HidePlainSubs(att, region) end
-  Engine.DrawPlainSubs(att, region, data, (not always) and (att.body or att.button) or nil, "plain")
+  Engine.DrawPlainSubs(att, region, data, (not always) and (s.texts or att.body or att.button) or nil, "plain")
   if found then HideStaticDecor(att, region, data, hideWA) end
   pcall(att.button.EnableMouseMotion, att.button, data.useTooltip and true or false)
 end
@@ -6454,7 +6489,7 @@ do
     rig.fresh:SetFrameLevel(button:GetFrameLevel() + 1)
     local layer = CreateFrame("Frame", nil, rig.fresh)
     layer:SetAllPoints(button)
-    layer:SetFrameLevel(button:GetFrameLevel() + 2)
+    layer:SetFrameLevel(button:GetFrameLevel() + 1)     -- at its clip's level (Engine.RigLevels)
     rig.layer = layer
     return layer
   end
@@ -6467,6 +6502,7 @@ do
     pcall(rig.icon.SetTexelSnappingBias, rig.icon, 0)
     rig.cd = CreateFrame("Cooldown", nil, layer, "CooldownFrameTemplate")
     rig.cd:SetAllPoints(rig.icon)
+    rig.cd:SetFrameLevel(layer:GetFrameLevel() + 1)
     pcall(rig.cd.SetDrawBling, rig.cd, false)
     local fmt = Private.ForeverAuraCountdownFormatter()
     if fmt then pcall(rig.cd.SetCountdownFormatter, rig.cd, fmt) end
@@ -6477,9 +6513,23 @@ do
   -- the stack count, fed by the game like the display's own: a stacking aura refreshed by each new stack
   -- would otherwise lose its number for X s every time (StyleStartCopy styles it)
   local function CopyCount(rig, layer, button)
-    rig.count = layer:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    -- the copy's texts above its swipe, as the display's own (BuildSlot): a frame in the copy, made with the copy
+    rig.texts = CreateFrame("Frame", nil, layer)
+    rig.texts:SetAllPoints(layer)
+    rig.texts:SetFrameLevel(layer:GetFrameLevel() + 2)
+    rig.count = rig.texts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     rig.count:SetPoint("CENTER")
     button:SetApplicationCount(rig.count, nil)
+  end
+
+  -- a copy's ladder from its button's level b: the clip and the copy b + 1, its swipe b + 2, its texts b + 3, its border
+  -- b + 4, the top of a group trigger's copy's band of 5 (Engine.BandCopy). Forbidden in combat: through SafeLevel.
+  function Engine.RigLevels(rig, b)
+    Engine.SafeLevel(rig.fresh, b + 1)
+    Engine.SafeLevel(rig.layer, b + 1)
+    Engine.SafeLevel(rig.cd, b + 2)
+    Engine.SafeLevel(rig.texts, b + 3)
+    Engine.BorderLevels(rig)
   end
 
   -- Start: container "A" in the display's Stack Count gates with one slot on the display's aura. Its button
@@ -6540,11 +6590,11 @@ do
     elseif rig.icon then
       Engine.StyleIconLook(rig.icon, rig.cd, region, data)
       -- the display's border moves with the copy (the display's own is shut while the copy plays)
-      Engine.StyleBorders(rig, rig.layer, rig.icon, rig.cd, region, o.borderOn and Engine.BorderSpecs(data) or nil)
+      Engine.StyleBorders(rig, rig.layer, rig.icon, rig.texts or rig.cd, region, o.borderOn and Engine.BorderSpecs(data) or nil)
     end
     -- the plain sub-texts move with the copy (Engine.DrawPlainSubs; not a group trigger's copy, and Show On: Always
     -- keeps WA's own)
-    Engine.DrawPlainSubs(rig, region, data, (not o.copyOf and plan and plan.mode ~= "always") and rig.layer or nil,
+    Engine.DrawPlainSubs(rig, region, data, (not o.copyOf and plan and plan.mode ~= "always") and (rig.texts or rig.layer) or nil,
                          "plain", rig.layer)
     if not rig.count then return end
     -- a lone %s sub-text as the display draws it (MirrorTexts), hung on the copy so it moves with it; a
@@ -6602,7 +6652,7 @@ do
   end
 
   -- a copy row's frame in the row's look (Dyn.StyleSortedFrame; ctx: the row's, from its first child): as the
-  -- start slot's copy, with the row's border just above the copy's swipe
+  -- start slot's copy, with the row's border just above the copy's texts (which lie above its swipe)
   function Engine.StyleRowCopy(rig, ctx)
     StyleStartCopy({ borderOn = ctx.borderOn }, rig, ctx.region, ctx.data, ctx.plan)
     Engine.BorderLevels(rig)
@@ -6638,9 +6688,7 @@ do
     local h = o.host:GetFrameLevel()
     Engine.SafeLevel(rig.container, h)
     Engine.SafeLevel(rig.button, h)
-    Engine.SafeLevel(rig.fresh, h + 1)
-    Engine.SafeLevel(rig.layer, h + 2)
-    Engine.BorderLevels(rig)
+    Engine.RigLevels(rig, h)
     o.gates.an:SetClipsChildren(true)
     o.anClip = true
     rig.container:Show()
@@ -7050,17 +7098,19 @@ end
 
 -- The levels inside a host from the host's own (h): the containers and the Missing clip at h, the present
 -- clip at h + 2 and its glows at h + 4 (as an 'All' copy's one glow outside both parts), the start animation's
--- slot. a: a display (ApplyEngineFrameLevels) or a member's copy (Engine.BandCopy).
+-- slot (Engine.RigLevels: its copy h + 1, swipe h + 2, texts h + 3, border h + 4). A slot's own swipe, texts
+-- and border (h + 1, h + 2, h + 3) follow its button. a: a display (ApplyEngineFrameLevels) or a member's copy
+-- (Engine.BandCopy).
 function Engine.HostLevels(a, h)
   Engine.SafeLevel(a.container, h)
   Engine.SafeLevel(a.shadows.clip, h)
   Engine.SafeLevel(a.container2, h)
   Engine.SafeLevel(a.pclip, h + 2)
   for _, k in ipairs(PGLOW_KEYS) do
-    if a.pclip then Engine.SafeLevel(a[k], h + 4) end
+    if a.pclip then Engine.SafeLevel(a[k], Engine.GlowLevel(a, h + 4)) end
   end
-  Engine.SafeLevel(a.aglow, h + 4)
-  if a.shadows.clip then Engine.SafeLevel(a.mglowHolder, h + 2) end
+  Engine.SafeLevel(a.aglow, Engine.GlowLevel(a, h + 4))
+  if a.shadows.clip then Engine.SafeLevel(a.mglowHolder, Engine.GlowLevel(a, h + 2)) end
   Engine.SafeLevel(a.shadows.utexts, h + 2)                  -- a Model's texts in the Missing clip, above the model
   -- the border in the Missing clip (Engine.CopyUnderBorder), above the clip's icon and texts, under its glow
   if a.shadows.clip and a.underBorders then
@@ -7070,27 +7120,33 @@ function Engine.HostLevels(a, h)
   if rig then
     Engine.SafeLevel(rig.container, h)
     Engine.SafeLevel(rig.button, h)
-    Engine.SafeLevel(rig.fresh, h + 1)
-    Engine.SafeLevel(rig.layer, h + 2)
+    Engine.RigLevels(rig, h)
   end
 end
 
--- WA's own elements of a display that the engine leaves to WA (a text it does not draw, the border) at base + index + 1,
--- above the host; with stacked copies of a group trigger as far above the top copy's band (Engine.BandTop),
--- so they stay above every copy as they were above the one copy before.
+-- WA's own elements of a display that the engine leaves to WA (a text it does not draw, the border) at base + index + 4:
+-- with the host at base + 2 (WA's region at base + 1), sub-element i lies at host + i + 2, above the engine's swipe
+-- (host + 1), texts (host + 2) and border (host + 3), as WA's sub-elements lie above its cooldown. The engine's glow
+-- takes the level WA's own glow would have (Engine.GlowLevel), so they keep WA's order against it.
+-- With stacked copies of a group trigger as far above the top copy's band (Engine.BandTop), so they stay above every
+-- copy as they were above the one copy before.
 function Engine.SubRegionLevels(att, region, base)
   if not region.subRegions then return end
   local lift = Engine.BandTop and Engine.BandTop(att) or 0
   for index, sub in pairs(region.subRegions) do
-    if sub.type ~= "subbackground" and sub.SetFrameLevel then sub:SetFrameLevel(math.min(base + index + 1 + lift, 10000)) end
+    if sub.type ~= "subbackground" and sub.SetFrameLevel then sub:SetFrameLevel(math.min(base + index + 4 + lift, 10000)) end
   end
 end
 
 local function SetRemainLevels(att)
   if not (att.rslots and att.container and att.host) then return end
   local base = att.host:GetFrameLevel()                -- the container's level (ApplyEngineFrameLevels)
+  -- beside a Found part, the static glow of the last seconds above its swipe, texts and border (base + 1 to + 3), as
+  -- WA's glow lies above its texts and border; without one just above the time-left icon, under its countdown
+  local found = att.want and att.want.parts and att.want.parts.found
   for key, rs in pairs(att.rslots) do
-    Engine.SafeLevel(rs.button, base + (LEVEL_OF[key:sub(3, 3)] or 0))
+    local letter = key:sub(3, 3)
+    Engine.SafeLevel(rs.button, base + ((letter == "G" and found) and 4 or (LEVEL_OF[letter] or 0)))
     -- the late clip hangs on the aura button's bar and is forbidden to us while an aura is shown (even
     -- GetFrameLevel): its levels come from the present clip, which is ours to ask, and are best effort
     if rs.clip and att.pclip then
@@ -8370,12 +8426,14 @@ do
   }
 
   -- A sorted row's containers above the group's own level (their buttons one up). The row: its frames at +3,
-  -- their swipe +4, border +5, glow holders +6 and glows +7, a Start's gate clip and body at the frame's own
-  -- level (Engine.RowRest). The copy row of a Start above all that: its buttons +9, clip +10, copy +11, swipe
-  -- +12, border +13. The text twin on top, so the %p stays readable over the flying copies.
+  -- their swipe +4, texts +5, border +6, glow holders +6 and glows +7, a Start's gate clip and body at the frame's
+  -- own level (Engine.RowRest); with colours on the time left the colour clips +4, swipe +5, texts +6, border and
+  -- glow holders +7, glows +8 (Dyn.SortedExtras). The copy row of a Start above all that: its buttons +9, clip and
+  -- copy +10, swipe +11, texts +12, border +13 (Engine.RigLevels). The text twin on top, so the %p stays readable
+  -- over the flying copies and the colours' glows.
   function Dyn.RowLevels(gp)
     if gp.start then return { sortc = 2, animc = 8, twinc = 14 } end
-    return { sortc = 2, twinc = 7 }
+    return { sortc = 2, twinc = 8 }
   end
 
   -- A sorted frame's glow and 'Remaining Duration' looks, built once inside the aura button, where they go
@@ -8388,7 +8446,12 @@ do
   -- and animated glow. Needs no total duration, so it holds for every aura of the row.
   function Dyn.SortedExtras(button, s, gp)
     local level = button:GetFrameLevel()
-    local function Content(parent, look, key)
+    -- an icon frame's texts just above its swipe (button + 1); with time looks above the raised swipe (below)
+    if s.texts and s.cooldown then
+      pcall(s.cooldown.SetFrameLevel, s.cooldown, level + 1)
+      pcall(s.texts.SetFrameLevel, s.texts, level + 2)
+    end
+    local function Content(parent, look, key, hl)
       if look.overlay then
         local t = parent:CreateTexture(nil, "ARTWORK")
         t:SetAllPoints(button)
@@ -8398,7 +8461,7 @@ do
       if look.glow then
         local holder = CreateFrame("Frame", nil, parent)
         holder:SetAllPoints(button)
-        holder:SetFrameLevel(level + 3)
+        holder:SetFrameLevel(hl or (level + 3))
         if not StartAnimatedGlow(holder, look.glow, gp.w, gp.h) then holder:Hide() end
         s[key] = holder
       end
@@ -8410,8 +8473,9 @@ do
     local tm = gp.time
     local fmt = Engine.GateFormatter(tm.x, tm.wide)
     if not fmt then return end
-    -- the countdown numbers above the colour
+    -- the swipe and its countdown numbers above the colour, the texts above them
     pcall(s.cooldown.SetFrameLevel, s.cooldown, level + 2)
+    if s.texts then pcall(s.texts.SetFrameLevel, s.texts, level + 3) end   -- the texts above it, untinted by the colours
     local fs = button:CreateFontString(nil, "BACKGROUND", "GameFontHighlight")
     fs:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", -tm.m - Dyn.GATE_SHIFT, -tm.m)
     fs:SetTextColor(1, 1, 1, 0)
@@ -8422,13 +8486,13 @@ do
     late:SetFrameLevel(level + 1)
     late:SetPoint("TOPLEFT", button, "TOPLEFT", -tm.m, tm.m)
     late:SetPoint("BOTTOMRIGHT", fs, "BOTTOMRIGHT", 0, 0)
-    Content(late, tm.below, "lglow")
+    Content(late, tm.below, "lglow", level + 4)     -- above the border (texts + 1)
     local early = CreateFrame("Frame", nil, button)
     early:SetClipsChildren(true)
     early:SetFrameLevel(level + 1)
     early:SetPoint("BOTTOMLEFT", fs, "BOTTOMRIGHT", 0, 0)
     early:SetPoint("TOPRIGHT", button, "TOPRIGHT", tm.m, tm.m)
-    Content(early, tm.above, "eglow")
+    Content(early, tm.above, "eglow", level + 4)
     s.late, s.early = late, early
   end
 
@@ -8671,9 +8735,13 @@ do
         pcall(s.cooldown.SetDrawBling, s.cooldown, false)
         local fmt = Private.ForeverAuraCountdownFormatter()
         if fmt then pcall(s.cooldown.SetCountdownFormatter, s.cooldown, fmt) end
-        s.duration = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        -- the texts above the swipe (Dyn.SortedExtras sets the levels), in the frame's drawing: with a Start the body,
+        -- so they shut with it while the copy flies
+        s.texts = CreateFrame("Frame", nil, parent)
+        s.texts:SetAllPoints(button)
+        s.duration = s.texts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         s.duration:SetPoint("CENTER")
-        s.count = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        s.count = s.texts:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         s.count:SetPoint("CENTER")
         s.glow = parent:CreateTexture(nil, "OVERLAY")
         s.glow:Hide()
@@ -8704,7 +8772,8 @@ do
       if D then t:SetFlowLayoutGrowthDirection(D[f[2]], D[f[3]]) end
       t:SetFlowLayoutAnchorPoint(f[4])
       t:SetPoint(gp.selfPoint, gregion, gp.selfPoint)
-      -- just above the row's highest piece: the row's buttons at +3, their glow holders at +6, the glows at +7;
+      -- just above the row's highest piece: the row's buttons at +3, their glow holders at +6, the glows at +7 (with
+      -- colours on the time left +7 and +8: Dyn.SortedExtras);
       -- with a Start above its copy row (Dyn.RowLevels)
       t:SetFrameLevel(gregion:GetFrameLevel() + levels.twinc)
       local okT, errT = pcall(t.AddAuraGroup, t, KEY .. "T", gp.filterString, {
@@ -9011,8 +9080,11 @@ do
       pcall(sh.bar.SetFrameLevel, sh.bar, c:GetFrameLevel() + 1)
       pcall(sh.texClip.SetFrameLevel, sh.texClip, c:GetFrameLevel() + 1)
       pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
+    elseif sh.cooldown and sh.texts then           -- an icon: its swipe, its texts above it
+      pcall(sh.cooldown.SetFrameLevel, sh.cooldown, c:GetFrameLevel() + 1)
+      pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
     end
-    Engine.BorderLevels(sh)                         -- after: a bar's borders lie just above its texts
+    Engine.BorderLevels(sh)                         -- after: the borders lie just above the texts
   end
 
   local MAX_VARIANTS = 4
@@ -9200,7 +9272,7 @@ do
   end
 
   -- Copies at the display's own place lie on each other: each gets a band of 5 frame levels above the one
-  -- before (inside a copy, cooldown, texts, borders and glows reach host + 4), so the top copy covers the
+  -- before (inside a copy, cooldown, texts, borders and glow holders reach host + 4), so the top copy covers the
   -- ones below it where it is opaque (a bar's see-through background lets their fills and texts show through),
   -- and two members' swipes or countdown numbers never draw into each other. The
   -- clips built after it take the band from the host, Engine.CopyLevels from the container. Copies in a
@@ -9776,6 +9848,9 @@ local function ApplyUnguarded(region)
 
   if not att.host then att.host, att.container, att.gates = BuildHost(region) end
   if att.isText then FitTextHost(att, region, data, plan) end
+  -- the glow's place in WA's list and WA's frame level, so the glows drawn keep WA's order (Engine.GlowLevel)
+  att.glowIdx = Engine.GlowIndex(data)
+  att.levelBase = att.levelBase or (Private.frameLevels and Private.frameLevels[region.id]) or 5
   local c = att.container
   local kind = plan.group and "copies" or plan.parts and "composite" or ((plan.mode == "missing") and "group" or "slot")
   if att.kind and att.kind ~= kind then DisableKind(att, att.kind) end
@@ -9913,8 +9988,12 @@ local function ApplyUnguarded(region)
     pcall(sh.bar.SetFrameLevel, sh.bar, c:GetFrameLevel() + 1)
     pcall(sh.texClip.SetFrameLevel, sh.texClip, c:GetFrameLevel() + 1)
     pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
+  elseif att.shadows.cooldown and att.shadows.texts and (kind == "slot" or (kind == "composite" and plan.parts.found)) then
+    local sh = att.shadows                               -- an icon: its swipe, its texts above it
+    pcall(sh.cooldown.SetFrameLevel, sh.cooldown, c:GetFrameLevel() + 1)
+    pcall(sh.texts.SetFrameLevel, sh.texts, c:GetFrameLevel() + 2)
   end
-  Engine.BorderLevels(att.shadows)                       -- after: a bar's borders lie just above its texts
+  Engine.BorderLevels(att.shadows)                       -- after: the borders lie just above the texts
   -- the start animation of a Found slot, the finish of a Missing part (each copy has its own)
   local okA, errA = pcall(function()
     Engine.ApplyStartAnim(att, region, ldata, plan, plan.unit, kind == "slot")
@@ -10303,6 +10382,7 @@ ApplyEngineFrameLevels = function(region, frameLevel)
   local att = attachments[region]
   if not (att and att.active and att.host) then return end
   local base = frameLevel or (Private.frameLevels and Private.frameLevels[region.id]) or 5
+  att.levelBase = base                                     -- the glow holders' order against WA's own (Engine.GlowLevel)
   att.host:SetFrameLevel(region:GetFrameLevel() + 1)       -- L+2 (region is L+1 via subbackground)
   -- the clips hang on the containers' secret edges and are forbidden to us while an aura is shown in
   -- combat (as the late clip): best effort, every level from the host's, which is ours to ask
