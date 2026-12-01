@@ -144,7 +144,8 @@ What is lost for engine-driven displays:
 
 - **Conditions and texts**
   - Conditions on aura state other than *Stacks* and *Remaining Duration* (an *Active* condition on the Aura
-    trigger is always true), and texts with other values than `%p`, `%t`, `%s`, `%n` and `%i`
+    trigger is always true), and texts with other values than `%p`, `%t`, `%s`, `%n` and `%i` (`%affected`,
+    `%unaffected`, `%role` and `%roleIcon` stay empty; the Display tab names them)
   - Conditions on *Stacks* or *Remaining Duration* on *Show On: Always* displays and on icons with a *Remaining
     Time* trigger; *Remaining Duration* at a second time on one display, or together with a *Stack Count* or
     conditions on *Stacks*
@@ -251,6 +252,10 @@ What is lost for engine-driven displays:
     and raid auras): the display stays with WeakAuras, and its Display tab names the option by its key
     (`useNamePattern`, `showClones`, `useIgnoreName`, `useIgnoreExactSpellId`, `useTotal`, `use_tooltip`,
     `use_tooltipValue`)
+  - *Fetch Tooltip Information* and *Fetch Raid Mark Information* on WoW: Forever, with or without the engine:
+    this version of WeakAuras reads aura tooltips only on Retail (it checks the interface number, and Forever's
+    is 16001) and looks up no raid marks, so `%tooltip`, `%tooltip1` to `%tooltip4` and `%raidMark` stay empty,
+    conditions on the tooltip's values never match, and no aura passes *Tooltip Pattern Match* or *Tooltip Value*
   - The refresh icon on displays other than Icons, Textures and Stop Motions
   - The cooldown swipe, stack count and desaturation on an icon while it shows for the time left (*Remaining
     Time*, also in the "missing or about to run out" icon)

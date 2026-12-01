@@ -1015,9 +1015,11 @@ Engine.OPTION_APPLIES = {
   use_tooltip = function(t, cmc)
     return (cmc and t.unit ~= "multi" and t.fetchTooltip and t.use_tooltip and t.tooltip_operator and t.tooltip) and true or false
   end,
+  -- an empty value (the options accept "", Prototypes.lua ValidateNumeric) breaks WA's scan function, which
+  -- then filters nothing (2926-2933: '> ' does not compile): only a number filters
   use_tooltipValue = function(t, cmc)
     return (cmc and t.unit ~= "multi" and t.fetchTooltip and t.use_tooltipValue and t.tooltipValueNumber
-            and t.tooltipValue_operator and t.tooltipValue) and true or false
+            and t.tooltipValue_operator and tonumber(t.tooltipValue)) and true or false
   end,
   -- 3095 (IsSingleMissing, 205-207): not on one unit's Aura(s) Missing
   showClones = function(t)
@@ -2283,6 +2285,67 @@ function Engine.CrowdControlNote(data)
   return nil
 end
 
+-- The texts WeakAuras' Fetch options add (BuffTrigger2.lua GetAdditionalProperties 3390-3419, named as in the options,
+-- M33kAurasOptions BuffTrigger2.lua 762-872), each where WeakAuras applies it (BuffTrigger.Add 3232-3234 and 3251, where
+-- Party and Raid count as "group"). Two of them WeakAuras fills itself (lost = true): the affected names
+-- (FormatAffectedUnaffected, 1510) and the role (roleForTriggerInfo, 1556). On an engine-driven display those read
+-- nothing: the trigger side clears fetchRole (Engine.PrepareTriggerInfo) and WeakAuras' delegated state
+-- (UpdateDelegatedState) carries no role or affected names, so each such text reads "" (M33kAuras.lua ValueForSymbol,
+-- 5473), also out of combat; with the engine off for the display, WeakAuras fills them again. The other two give nothing
+-- on Forever, engine or not: WeakAuras reads aura tooltips only on Retail clients (M33kAuras.lua
+-- GetAuraInstanceTooltipInfo 4455: IsRetail, BuildInfo >= 120000, and Forever's is 16001; every match carries an
+-- auraInstanceID, BuffTrigger2.lua 1826 and 1915, so UpdateToolTipDataInMatchData, 429, takes that path), so the tooltip
+-- texts stay empty, the conditions on its values (GetTriggerConditions 3611-3628) never match (Conditions.lua 322 needs
+-- a value) and Tooltip Pattern Match / Tooltip Value let no aura pass (createScanFunc 2901-2934: 'not matchData.tooltip'
+-- returns false); the raid mark lookup (markForTriggerInfo, 1565-1572) is commented out upstream.
+Engine.FETCH_TEXTS = {
+  { key = "fetchTooltip", option = "Fetch Tooltip Information", texts = "%tooltip, %tooltip1 to %tooltip4",
+    applies = function(t) return t.unit ~= "multi" and not (not Engine.IsGroupTrigger(t) and t.matchesShowOn == "showOnMissing") end },
+  { key = "useAffected", option = "Fetch Affected/Unaffected Names and Units", texts = "%affected, %unaffected", lost = true,
+    applies = function(t) return t.unit == "group" or t.unit == "party" or t.unit == "raid" end },
+  { key = "fetchRole", option = "Fetch Role Information", texts = "%role, %roleIcon", lost = true,
+    applies = function(t) return t.unit ~= "multi" end },
+  { key = "fetchRaidMark", option = "Fetch Raid Mark Information", texts = "%raidMark",
+    applies = function(t) return t.unit ~= "multi" end },
+}
+
+-- The Display tab's notes on a display's Fetch options, over all its Aura triggers (Engine.PrepareTriggerInfo delegates
+-- every one of them on an engine-driven display); nil when none is ticked where WeakAuras applies it. engine: whether the
+-- engine draws the display. Only then are the role and the affected names lost, and the way back is the engine's box;
+-- the tooltip and the raid mark give nothing either way (Engine.FETCH_TEXTS).
+function Engine.FetchNote(data, engine)
+  local on, filters = {}, false
+  for _, tr in ipairs(type(data) == "table" and type(data.triggers) == "table" and data.triggers or {}) do
+    local t = type(tr) == "table" and tr.trigger
+    if type(t) == "table" and t.type == "aura2" then
+      for _, f in ipairs(Engine.FETCH_TEXTS) do
+        if t[f.key] and f.applies(t) then on[f.key] = true end
+      end
+      local cmc = Engine.CanHaveMatchCheck(t)
+      if Engine.OPTION_APPLIES.use_tooltip(t, cmc) or Engine.OPTION_APPLIES.use_tooltipValue(t, cmc) then filters = true end
+    end
+  end
+  local out, lost = {}, {}
+  for _, f in ipairs(Engine.FETCH_TEXTS) do
+    if engine and f.lost and on[f.key] then lost[#lost + 1] = ("'%s' (%s)"):format(T(f.option), f.texts) end
+  end
+  if #lost > 0 then
+    -- a child the game packs or sorts: every child of the row must be engine-driven (Dyn.PackPlan, Dyn.SortPlan)
+    out[#out + 1] = T("|cffff9933Note:|r while the engine draws this display, WeakAuras fetches nothing for %s: they stay empty in your texts, also out of combat. To keep them, untick 'Let the game engine draw this aura'; WeakAuras then draws the display itself, blind to auras in combat%s.")
+      :format(table.concat(lost, T(" and ")),
+              Engine.InDynRow(data) and T(", and the game no longer packs or sorts its Dynamic Group") or "")
+  end
+  if on.fetchTooltip then
+    out[#out + 1] = filters
+      and T("|cffff9933Note:|r 'Fetch Tooltip Information' gives nothing on WoW: Forever, with or without the engine: this version of WeakAuras reads aura tooltips only on Retail (it checks the interface number, and Forever's is 16001), so %tooltip and %tooltip1 to %tooltip4 stay empty in your texts, conditions on the tooltip's values never match, and no aura passes 'Tooltip Pattern Match' or 'Tooltip Value'.")
+      or T("|cffff9933Note:|r 'Fetch Tooltip Information' gives nothing on WoW: Forever, with or without the engine: this version of WeakAuras reads aura tooltips only on Retail (it checks the interface number, and Forever's is 16001), so %tooltip and %tooltip1 to %tooltip4 stay empty in your texts and conditions on the tooltip's values never match.")
+  end
+  if on.fetchRaidMark then
+    out[#out + 1] = T("|cffff9933Note:|r 'Fetch Raid Mark Information' gives nothing, with or without the engine: this version of WeakAuras looks up no raid marks, so %raidMark stays empty in your texts.")
+  end
+  return #out > 0 and table.concat(out, " ") or nil
+end
+
 function Engine.Explain(data, plan, reasons)
   if plan == nil and reasons == nil then plan, reasons = Engine.Classify(data) end
   local cc = Engine.CrowdControlNote(data)
@@ -2431,6 +2494,9 @@ function Engine.Explain(data, plan, reasons)
     end
     -- static sub-texts: drawn with the display, or left to WeakAuras and why (Engine.PlainNotes)
     for _, n in ipairs(Engine.PlainNotes(data, plan)) do txt = txt .. " " .. n end
+    -- the texts the Fetch options add: what the engine loses, and what Forever never gives (Engine.FetchNote)
+    local fetchNote = Engine.FetchNote(data, true)
+    if fetchNote then txt = txt .. " " .. fetchNote end
     -- start / finish animations played by the game (Engine.ApplyStartAnim / Engine.ApplyFinishAnim)
     local animNote = Engine.AnimNotes(data, plan)
     if animNote then txt = txt .. " " .. animNote end
@@ -2635,8 +2701,10 @@ function Engine.Explain(data, plan, reasons)
     end
     return cc and (txt .. "\n\n" .. cc) or txt, true
   end
+  -- the tooltip and the raid mark give nothing here either (Engine.FetchNote)
+  local fetchNote = Engine.FetchNote(data, false)
   return T("|cffff8800Not engine-driven|r (blind while auras are secret) because: ") .. table.concat(reasons or {}, "; ")
-    .. (cc and ("\n\n" .. cc) or ""), false
+    .. (fetchNote and (". " .. fetchNote) or "") .. (cc and ("\n\n" .. cc) or ""), false
 end
 
 -- Auto-clone 'All': the layout of its copies (Engine.CopyLayout), on which its verdict hangs (Engine.Classify:

@@ -40,10 +40,16 @@
     Information*, and *Auto-Clone* on one unit's *Aura(s) Missing*;
   - *Fetch Tooltip Information* and *Fetch Affected/Unaffected Names and Units* by themselves, which only add texts
     and conditions, and settings left over from another trigger type, such as an NPC ID.
-- Displays that now become engine-driven can lose what the engine cannot do, also out of combat: a `%tooltip1` or
-  `%unaffected` text, for example, stays empty, and conditions on the tooltip's values never match. To keep such a
-  display with WeakAuras, blind to auras in combat as before, turn off *Let the game engine draw this aura* on its
-  Display tab.
+- Displays that now become engine-driven can lose what the engine cannot do, also out of combat: an `%affected` or
+  `%unaffected` text, for example, stays empty. To keep such a display with WeakAuras, blind to auras in combat as
+  before, turn off *Let the game engine draw this aura* on its Display tab. The Display tab now names these texts,
+  and those of *Fetch Role Information* (`%role`, `%roleIcon`), which already stayed empty on engine-driven displays.
+- The Display tab now also says that *Fetch Tooltip Information* and *Fetch Raid Mark Information* give nothing on
+  WoW: Forever, with or without the engine: this version of WeakAuras reads aura tooltips only on Retail (it checks
+  the interface number, and Forever's is 16001) and looks up no raid marks. So `%tooltip`, `%tooltip1` to
+  `%tooltip4` and `%raidMark` stay empty, conditions on the tooltip's values never match, and no aura passes *Tooltip
+  Pattern Match* or *Tooltip Value*. A display with *Fetch Tooltip Information* loses no tooltip values by becoming
+  engine-driven.
 - **Displays for party or raid members who lack an aura now apply *Debuff Type*, *Is Stealable*, *Is Boss Debuff*
   and *Cast by a Player Character*.** On a *Unit Count* '< 100%' display and on *Auto-Clone* with *Show Matches
   for: Unaffected*, the engine dropped these filters and drew the wrong members. Now, as in WeakAuras, a member
@@ -64,9 +70,10 @@
   stays on screen; the next drawing that works brings it back.
 - The README has a new row for the *Crowd Controlled* trigger in its table of what works in combat. Its list of
   what engine-driven displays cannot do now says which sounds are not played at all (a sound given by *Sound Kit
-  ID*, the sounds of an icon shown only for the time left) and that the "missing or about to run out" icon plays
-  its *On Show* only as the aura goes. It also lists only the filters WeakAuras applies, now including *Name
-  Pattern Match*, *Auto-Clone* on one unit, and the ignore, *Total Time* and tooltip filters.
+  ID*, the sounds of an icon shown only for the time left), that the "missing or about to run out" icon plays
+  its *On Show* only as the aura goes, and which texts the *Fetch* options leave empty. It also lists only the
+  filters WeakAuras applies, now including *Name Pattern Match*, *Auto-Clone* on one unit, and the ignore, *Total
+  Time* and tooltip filters.
 
 ## 1.0.0 (2026-11-29)
 
