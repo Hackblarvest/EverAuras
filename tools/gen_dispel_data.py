@@ -19,7 +19,11 @@ Usage:
   python tools/gen_dispel_data.py --db2 <folder with spellcategories.db2, spelleffect.db2, spellname.db2>
   python tools/gen_dispel_data.py --install "<WoW folder>" --tacttool <path to TACTTool.exe>
       extracts the three tables from the installed client first (TACTTool: github.com/wowdev/TACTSharp)
-Options: --product (default wow_classic_beta), --out (default tools/forever_files/ForeverDispelData.lua)
+Options: --product (default wowf, the live client; wow_classic_beta for the beta), --out (default
+tools/forever_files/ForeverDispelData.lua)
+With --product wowf, TACTTool may print "Unhandled exception: ... An item with the same key has already been
+added. Key: wowf" for each table. It comes from the region's product list and is harmless: the tables come from
+the build and CDN keys the script passes, and TACTTool still exits with 0.
 """
 import argparse, collections, os, shutil, subprocess, sys, tempfile
 
@@ -110,7 +114,7 @@ def main():
     ap.add_argument("--db2")
     ap.add_argument("--install")
     ap.add_argument("--tacttool")
-    ap.add_argument("--product", default="wow_classic_beta")
+    ap.add_argument("--product", default="wowf")
     ap.add_argument("--version", help="client version to record when --db2 is used")
     ap.add_argument("--out", default=os.path.join(HERE, "forever_files", "ForeverDispelData.lua"))
     args = ap.parse_args()
