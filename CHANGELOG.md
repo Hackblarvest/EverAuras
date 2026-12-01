@@ -58,6 +58,12 @@
   triggers hides no longer counts, nor one whose target, focus or pet is not there, so the numbers change as you
   take or drop a target. A child of a group sorted by the time left counts while its row shows, and *Auto-Clone*
   copies on the members' unit frames count while the display is loaded.
+- **Vertical Progress Bars run out the same way as in WeakAuras.** While the engine drew them, a *Bottom to Top*
+  bar emptied from the top down and a *Top to Bottom* bar from the bottom up, the other way round from WeakAuras.
+- **Dynamic Groups the game packs no longer cost frame rate.** A Progress Bar without its icon, and a display still
+  waiting for its place when its group stopped being packed (for example as a sibling the engine does not draw was
+  loaded), were laid out again on every frame while shown out of combat. A display that waited for its place while
+  hidden now also takes it in the row as soon as it shows.
 - Borders whose edge a media addon registers by file number now go with the icon too. The engine took only edges
   given as a file path, so such a border stayed WeakAuras' own: it framed an empty spot while the icon was gone,
   and an icon packed or sorted in a Dynamic Group had none.

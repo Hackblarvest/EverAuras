@@ -4275,7 +4275,10 @@ local function ApplyBarLook(att, region, data, plan)
   local o = data.orientation or "HORIZONTAL"
   local vertical = o:find("VERTICAL") ~= nil
   s.bar:SetOrientation(vertical and "VERTICAL" or "HORIZONTAL")
-  s.bar:SetReverseFill(o:find("INVERSE") ~= nil)
+  -- the end WA's fill hangs from (AuraBar.lua anchorAlignment, and its secret bar's SetReverseFill): the left for
+  -- 'Right to Left' (HORIZONTAL), the right for 'Left to Right', the TOP for 'Bottom to Top' (VERTICAL), the bottom for
+  -- 'Top to Bottom'. A vertical StatusBar fills from the bottom unless reversed (unlike a Progress Texture, TEX_FILL).
+  s.bar:SetReverseFill(o == "HORIZONTAL_INVERSE" or o == "VERTICAL")
   pcall(s.bar.SetRotatesTexture, s.bar, vertical)
   pcall(s.barBg.SetRotation, s.barBg, 0)
   -- WA drains the bar as the aura runs out unless 'Inverse'
@@ -8626,11 +8629,13 @@ do
         failReported = true
         WA.prettyPrint(("%s: engine sorted group failed: %s"):format(tostring(region.id), st.err))
       end
+      att.dynRetry = nil                               -- nothing to try again: a retry left over would come every frame
       Dyn.Release(att, region)
       return false
     end
-    -- not styled yet when the first child has not been laid out: tried again when WA shows it
-    if StyleSorted(st, gp) then att.dynRetry = nil else att.dynRetry = (att.dynRetry or 0) + 1 end
+    -- not styled yet when the first child has not been laid out: tried again when WA shows it (tries while the
+    -- display is hidden do not count, as in Dyn.Place)
+    if StyleSorted(st, gp) then att.dynRetry = nil else att.dynRetry = ((region:IsVisible() and att.dynRetry) or 0) + 1 end
     if st.startOK then Dyn.ApplyRowStart(st, gp) end
     att.dyn = st
     if not att.sortHidden then att.host:SetAlpha(0); att.sortHidden = true end
@@ -8644,7 +8649,8 @@ do
     local gregion = gp and RegionOf(gdata.id)
     local k
     for i, id in ipairs(gp and gp.ids or {}) do if id == data.id then k = i end end
-    if not (gp and gregion and k) then Dyn.Release(att, region); return false end
+    -- no row (any more): a retry left over from a row would bring the display back every frame, with nothing to place
+    if not (gp and gregion and k) then att.dynRetry = nil; Dyn.Release(att, region); return false end
     if gp.sorted then return PlaceSorted(att, region, data, gp, gregion, gdata.id) end
     if att.sortHidden then att.sortHidden = nil; att.host:SetAlpha(1) end   -- was in a sorted row
     local st = State(gregion, gdata.id, gp)
@@ -8660,24 +8666,32 @@ do
         failReported = true
         WA.prettyPrint(("%s: engine dynamic group failed: %s"):format(tostring(region.id), tostring(err)))
       end
-      -- no place to read yet (nothing of the group shown): tried again when WA lays the display out
-      if not err then att.dynRetry = (att.dynRetry or 0) + 1 end
+      -- no place to read yet (nothing of the group shown): tried again when WA lays the display out, counted as below
+      -- (tries while the display is hidden do not count); a failure said in chat is not tried again
+      att.dynRetry = (not err) and (((region:IsVisible() and att.dynRetry) or 0) + 1) or nil
       Dyn.Release(att, region)
       return false
     end
+    local tries = att.dynRetry
     att.dynRetry = nil
+    -- a bar whose icon is off: WA's icon has no place then (AuraBar.lua clears its points and sets none), so ours (hidden,
+    -- ApplyBarLook) has none to move to; counted as not placed, it was tried again on every frame (Icon is not a look
+    -- property: the variants' icons are off with the display's)
+    local function Skip(a, obj) return a.isBar and not data.icon and obj == a.shadows.icon end
     local placed = true
     for obj, pts in pairs(att.anchors or {}) do
-      if not Rebase(att, region, obj, pts) then placed = false end
+      if not Skip(att, obj) and not Rebase(att, region, obj, pts) then placed = false end
     end
     -- the looks' variants (time or stack conditions) sit on the host already; their copies on WA's frames move too
     for _, v in pairs(att.variants or {}) do
       for obj, pts in pairs(v.anchors or {}) do
-        if not Rebase(att, region, obj, pts, v) then placed = false end
+        if not Skip(v, obj) and not Rebase(att, region, obj, pts, v) then placed = false end
       end
     end
-    -- a copy that could not be placed yet (the display hidden): again when WA lays the display out
-    if not placed then att.dynRetry = 1 end
+    -- a copy that could not be placed yet (the display hidden): again when WA lays the display out, a few times. Tries
+    -- while the display is shown go on counting, so one that never finds a place (a text on a frame WA does not lay
+    -- out) stops after a few; while it is hidden they do not count, so it is placed once WA shows it.
+    if not placed then att.dynRetry = ((region:IsVisible() and tries) or 0) + 1 end
     HideWASubs(att, region, data)
     return true
   end
