@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-06)
 
 - **The *Crowd Controlled* trigger no longer throws Lua errors: it shows for any crowd control, but a display set
   to a *Specific Type* stays hidden.** The game keeps the details of a crowd control secret from addons, so the

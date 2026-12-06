@@ -11,7 +11,7 @@ anywhere: questing, dungeons or raids. Ported-as-is, WeakAuras is blind exactly 
 EverAuras is not blind. It never reads the secret data; it hands the display to the game engine
 and lets the client draw it.
 
-> **Status:** 1.0.0, built on M33kAuras `fd03b21` (release 5.20.7-rg4-m99), for WoW: Forever 1.60.1
+> **Status:** 1.1.0, built on M33kAuras `fd03b21` (release 5.20.7-rg4-m99), for WoW: Forever 1.60.1
 > (interface 16001). Safe for everyday use: the core is stable, and what engine-driven displays cannot do
 > yet is listed under [How it works](#how-it-works). Blizzard patches can still break things: after a
 > patch, `/ea check` tells you whether everything EverAuras needs from the game is still there. Please
