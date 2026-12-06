@@ -74,7 +74,7 @@
 - When the engine fails to draw a display, or one of the looks its conditions on stacks or the time left give it
   (the chat then says "engine look failed" or "engine stack looks failed"), the border it drew before no longer
   stays on screen; the next drawing that works brings it back.
-- Dispel lists regenerated for client 1.60.1.71139 (31 entries added, such as *Death Mark* and *Frost Blast*, and
+- Dispel lists regenerated for client 1.60.1.71309 (31 entries added, such as *Death Mark* and *Frost Blast*, and
   19 removed, among them spells no longer in the game).
 - The README has a new row for the *Crowd Controlled* trigger in its table of what works in combat. Its list of
   what engine-driven displays cannot do now says which sounds are not played at all (a sound given by *Sound Kit
