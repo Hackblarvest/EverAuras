@@ -1370,10 +1370,11 @@ function Engine.DrawnHint(data, i)
 end
 
 -- A trigger for which WeakAuras draws copies of the display, when it takes the Dynamic Information from it: one per unit
--- of several, or with a Clone option (one left ticked on a Totem trigger that names a slot, or is inverse, makes none). A
--- custom Trigger State Updater may or may not (README: 'Other triggers').
+-- of several, or with a Clone option (one left ticked on a Totem trigger that names a slot, or is inverse, makes none), or
+-- a custom Trigger State Updater (its code says how many).
 function Engine.MakesCopies(t)
-  local p = t and t.type ~= "aura2" and t.type ~= "custom" and (Private.event_prototypes or {})[t.event or ""]
+  if t and t.type == "custom" then return t.custom_type == "stateupdate" end
+  local p = t and t.type ~= "aura2" and (Private.event_prototypes or {})[t.event or ""]
   local how = p and p.statesParameter
   return (how == "unit" and (Private.multiUnitUnits or {})[t.unit or ""] ~= nil)
          or ((how == "all" or how == "full") and (t.use_cloneId or (t.use_clones and not (t.use_totemType or t.use_inverse)))) or false
@@ -5779,6 +5780,8 @@ do
             why = nil
             drawn[#drawn + 1] = "'" .. shown .. "'"
           end
+        elseif tp and tp.kind == "count" and not tp.pure then
+          why = T("stacks with other words: a sub-text can show the stacks alone, '%s', or together with the time, '%p (%s)'")
         elseif tp or ((keys.p or keys.t) and keys.s) then
           why = nil                                      -- drawn by the engine, or covered by another note
         end
@@ -5986,9 +5989,29 @@ function Engine.StyleIconLook(icon, cd, region, data)
   pcall(cd.SetHideCountdownNumbers, cd, (not data.cooldown) or data.cooldownTextDisabled or false)
 end
 
--- WA's Icon Source 'Manual Icon' (0) with an icon picked for it, or nil
+-- Whether the game has the picture of a path: it draws nothing for a file that is not there (an imported display's, from
+-- an addon that is not installed). SetTexture says yes to any path, but GetTexture is nil then; asked of a texture of our
+-- own, as an aura button's may keep its picture secret.
+do
+  local probe
+  local there = {}
+  function Engine.HasPicture(tex)
+    if type(tex) ~= "string" or tonumber(tex) or there[tex] then return true end
+    local ok, got = pcall(function()
+      probe = probe or WA.HiddenFrames:CreateTexture()
+      Private.SetTextureOrAtlas(probe, tex)
+      return probe:GetTexture()
+    end)
+    if ok and got == nil then return false end
+    there[tex] = true
+    return true
+  end
+end
+
+-- WA's Icon Source 'Manual Icon' (0) with an icon picked for it that the game has, or nil: the aura's own
 function Engine.ManualIcon(data)
-  return data.iconSource == 0 and data.displayIcon ~= "" and data.displayIcon or nil
+  local tex = data.iconSource == 0 and data.displayIcon ~= "" and data.displayIcon or nil
+  return tex and Engine.HasPicture(tex) and tex or nil
 end
 
 -- The icon on an aura button: the aura's own, which the game writes into the texture bound to it (SetIcon), or the
@@ -7298,11 +7321,13 @@ end
 -- takes the level WA's own glow would have (Engine.GlowLevel), so they keep WA's order against it.
 -- With stacked copies of a group trigger as far above the top copy's band (Engine.BandTop), so they stay above every
 -- copy as they were above the one copy before.
+-- One that WA lists before its Background lies behind the display (a plate under the icon): left where WA put it.
 function Engine.SubRegionLevels(att, region, base)
   if not region.subRegions then return end
-  local lift = Engine.BandTop and Engine.BandTop(att) or 0
+  local lift, back = Engine.BandTop and Engine.BandTop(att) or 0, 0
+  for index, sub in pairs(region.subRegions) do if sub.type == "subbackground" then back = index end end
   for index, sub in pairs(region.subRegions) do
-    if sub.type ~= "subbackground" and sub.SetFrameLevel then sub:SetFrameLevel(math.min(base + index + 4 + lift, 10000)) end
+    if index > back and sub.SetFrameLevel then sub:SetFrameLevel(math.min(base + index + 4 + lift, 10000)) end
   end
 end
 

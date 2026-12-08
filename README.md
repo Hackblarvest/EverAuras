@@ -157,6 +157,8 @@ What is lost for engine-driven displays:
     colour code, an atlas, a line break, `{ }` or `%` on an icon shown while the aura runs out (they stay
     WeakAuras' own and show whenever WeakAuras shows the display), and the part of a static sub-text more than
     300 px past the display (it can be cut there)
+  - Sub-texts with the stacks and other words but no time (`x%s`, `%n (%s)`): they stay WeakAuras' own, so their
+    words show whenever WeakAuras shows the display, without the stacks (`%s` alone and `%p (%s)` are drawn)
 - **Animations**
   - *Finish* animations on displays shown while the aura is present and *Start* animations on displays shown
     while it is missing (nothing marks the moment an aura goes)
@@ -198,9 +200,10 @@ What is lost for engine-driven displays:
     draws (which lie above an icon's cooldown swipe and its countdown numbers, as in WeakAuras) and under its
     glow, also where WeakAuras lists it under the *Foreground*, under a text (as older bars that had *Border
     in Front* off are converted) or after a *Glow*. Sub-elements that stay WeakAuras' own lie above the
-    engine's texts and border and keep their place in WeakAuras' list against its glow (on the copy a *Start*
-    or *Finish* animation plays, the first of them can lie level with or under that copy's border); the `%p`
-    a sorted row draws on its text twin lies above them all
+    engine's texts and border (behind the display, if they are listed before *Background*) and keep their place
+    in WeakAuras' list against its glow (on the copy a *Start* or *Finish* animation plays, the first of them
+    can lie level with or under that copy's border); the `%p` a sorted row draws on its text twin lies above
+    them all
   - In a WeakAuras group without *Flat Framelevels*: an engine-driven display's border, glow and the copy its
     *Start* animation plays, and the sub-elements that stay WeakAuras' own, can lie over a later child of the
     group where they overlap
@@ -233,8 +236,9 @@ What is lost for engine-driven displays:
   - *On Show* / *On Hide* sounds (no aura event marks the moment the last of the auras comes)
   - *Remaining Time* or *Stack Count* on one of the other triggers, *Show On: Always* or a party or raid aura among
     them, *Show If Unit Does Not Exist* on an *Aura(s) Found* trigger, *Dynamic Information* from a trigger that
-    makes copies (such as a *Cast* on *Boss*), a custom trigger that watches one of the Aura triggers
-    (`TRIGGER:1`), and a custom combination that needs all of them: the display stays with WeakAuras
+    makes copies (such as a *Cast* on *Boss*, or a custom *Trigger State Updater*), a custom trigger that watches
+    one of the Aura triggers (`TRIGGER:1`), and a custom combination that needs all of them: the display stays
+    with WeakAuras
 - **Party and raid auras** (group triggers)
   - *Unit Count* other than '> 0' and '< 100%', *Remaining Time*, *Stack Count* and conditions on stacks or
     the time left, the class / role / name / hostility filters and *Include Pets* with a choice made, *Match
@@ -290,7 +294,9 @@ What is lost for engine-driven displays:
     Time*, also in the "missing or about to run out" icon)
   - *Once* and *Progress* stop motions, ones that start after the first frame or use numbered texture files,
     and a unit's model
-  - Actions on aura gain/loss other than sounds
+  - *On Show* and *On Hide* actions other than sounds (a chat message, a glow on another frame, custom code) as
+    the aura comes or goes: WeakAuras runs them when it shows or hides the display (as it loads, as you take a
+    target, as its other triggers allow)
   - *Loop* and *Repeat After* on a sound: the game plays a sound once as the aura comes or goes. Not played at
     all: a sound given by *Sound Kit ID* (pick a sound file), every sound of an icon shown only for the time left
     (no aura event marks the moment the time left crosses the limit) or of a display that needs several auras at

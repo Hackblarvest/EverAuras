@@ -10,18 +10,22 @@
   the trigger *Dynamic Information* names (or else of the first Aura trigger), and only while the others match too,
   *Aura(s) Found* or *Missing*, each on its own unit. Texts, conditions, animations, a *Stack Count* and a
   *Remaining Time* work on that one trigger.
-- Displays that this makes engine-driven can lose what the engine cannot do, also out of combat, such as their *On
-  Show* and *On Hide* sounds, or a text or condition on a second aura. The Display tab says what applies. To keep
-  such a display with WeakAuras, turn off *Let the game engine draw this aura* there.
+- Displays that this makes engine-driven can lose what the engine cannot do, also out of combat: their *On Show* and
+  *On Hide* actions no longer follow the auras (sounds are silent), and a text or condition on a second aura does not
+  work. While the auras do not match, sub-elements that WeakAuras draws itself (such as a Texture or a Model) stay on
+  screen, and in a Dynamic Group the display keeps its place. The Display tab says more. To keep such a display with
+  WeakAuras, turn off *Let the game engine draw this aura* there.
 - **Engine-driven icons and Progress Bars show the *Manual Icon* you picked.** Until now they always showed the
-  aura's own icon while the aura was up, so a Manual Icon picked long ago may appear now; set *Icon Source* (on a
-  bar *Source*) to *Automatic* for the aura's own. In a Dynamic Group sorted by the time left, each icon stays its
-  aura's own. `/ea check` has a new line for it.
+  aura's own icon while the aura was up, so one picked long ago, also by the maker of a display you imported, may
+  appear now; set *Icon Source* (on a bar *Source*) to *Automatic* for the aura's own. In a Dynamic Group sorted by
+  the time left, and for a picture from an addon you do not have, the icon is the aura's own. `/ea check` has a new
+  line for it.
 - **Engine-driven icons no longer show a stray cooldown swipe.** On an icon that takes its time from another kind of
   trigger, such as a spell's cooldown beside an Aura trigger, WeakAuras' own swipe and numbers stood on the empty
   spot while the aura was absent.
 - A stack count written with the trigger's number (`%1.s`) is drawn on engine-driven displays, and Progress Textures
-  whose *Progress Source* is their Aura trigger's *Timed Progress* are engine-driven.
+  whose *Progress Source* is their Aura trigger's *Timed Progress* are engine-driven. The Display tab now names
+  sub-texts with the stacks and other words (such as `x%s`), which stay WeakAuras' own.
 - **Progress Bars draw WeakAuras' border with the bar: it no longer frames an empty spot while the aura is absent,
   and bars packed or sorted in a Dynamic Group have one too.** The engine draws the border inside the bar's own
   aura button, on the part its *Border Anchor* names: *Full Bar*, *Background* (the bar beside the icon), *Icon*,
@@ -34,9 +38,8 @@
   text, and the static texts the engine draws on an icon lay under its cooldown swipe, which darkened them, and
   under its countdown numbers. Now they lie above both, also the stack count and static texts on the copy a *Start*
   animation plays, and in Dynamic Groups sorted by the time left, where a *Remaining Duration* colour no longer
-  tints the stack count and static texts. The border lies above the texts, and the glow keeps its place in
-  WeakAuras' list. Texts and borders that stay WeakAuras' own on an engine-driven display lie above the engine's
-  swipe, texts and border.
+  tints the stack count and static texts. The border lies above the texts and under the glow. Texts and borders that
+  stay WeakAuras' own on an engine-driven display lie above the engine's swipe, texts and border.
 
 ## 1.1.0 (2026-12-06)
 
