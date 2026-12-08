@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-08)
 
 - **A display can wait for several auras at once, in combat too: Aura triggers combined with *All Triggers* are now
   drawn by the game.** Give a display one Aura trigger per aura and set *Required for Activation* to *All Triggers*:

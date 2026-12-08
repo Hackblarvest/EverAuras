@@ -26,7 +26,7 @@
 set -euo pipefail
 
 REPO="m33shoq/M33kAuras"
-VERSION="1.1.0"
+VERSION="1.2.0"
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$TOOLS/.." && pwd)"
 W="${EVERAURAS_WORKDIR:-$ROOT/m33k-build}"
