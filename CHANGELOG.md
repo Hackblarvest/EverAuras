@@ -2,6 +2,26 @@
 
 ## 1.2.0 (unreleased)
 
+- **A display can wait for several auras at once, in combat too: Aura triggers combined with *All Triggers* are now
+  drawn by the game.** Give a display one Aura trigger per aura and set *Required for Activation* to *All Triggers*:
+  an icon while your Bane of Agony, Corruption, Siphon Life and Curse of the Elements are all on the target, one
+  while Corruption is on it and Curse of the Elements is not, or one for a buff on you together with a debuff on
+  your target. Until now such a display stayed with WeakAuras, blind to auras in combat. The game draws the aura of
+  the trigger *Dynamic Information* names (or else of the first Aura trigger), and only while the others match too,
+  *Aura(s) Found* or *Missing*, each on its own unit. Texts, conditions, animations, a *Stack Count* and a
+  *Remaining Time* work on that one trigger.
+- Displays that this makes engine-driven can lose what the engine cannot do, also out of combat, such as their *On
+  Show* and *On Hide* sounds, or a text or condition on a second aura. The Display tab says what applies. To keep
+  such a display with WeakAuras, turn off *Let the game engine draw this aura* there.
+- **Engine-driven icons and Progress Bars show the *Manual Icon* you picked.** Until now they always showed the
+  aura's own icon while the aura was up, so a Manual Icon picked long ago may appear now; set *Icon Source* (on a
+  bar *Source*) to *Automatic* for the aura's own. In a Dynamic Group sorted by the time left, each icon stays its
+  aura's own. `/ea check` has a new line for it.
+- **Engine-driven icons no longer show a stray cooldown swipe.** On an icon that takes its time from another kind of
+  trigger, such as a spell's cooldown beside an Aura trigger, WeakAuras' own swipe and numbers stood on the empty
+  spot while the aura was absent.
+- A stack count written with the trigger's number (`%1.s`) is drawn on engine-driven displays, and Progress Textures
+  whose *Progress Source* is their Aura trigger's *Timed Progress* are engine-driven.
 - **Progress Bars draw WeakAuras' border with the bar: it no longer frames an empty spot while the aura is absent,
   and bars packed or sorted in a Dynamic Group have one too.** The engine draws the border inside the bar's own
   aura button, on the part its *Border Anchor* names: *Full Bar*, *Background* (the bar beside the icon), *Icon*,

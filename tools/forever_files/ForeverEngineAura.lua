@@ -35,6 +35,9 @@
 -- Other triggers ("gates") may sit next to the Aura trigger(s): delegated Aura triggers report a
 -- constant true to WeakAuras, which keeps evaluating the gates itself (plain data in combat).
 --
+-- Several Aura triggers with 'All Triggers': one is drawn as if it were the only one, inside a frame that hides all
+-- outside it and lies on the display only while the others' auras match too (plan.ands, Engine.ApplyAnds).
+--
 -- Glow: an animated glow (ForeverGlow.lua, the WA glow's own settings) on a frame of ours inside the clip
 -- that follows the aura part (Missing clip; a mirrored Found clip from a second container). Time-left
 -- parts draw a static glow as curve-driven text.
@@ -1296,6 +1299,7 @@ end
 -- Delegated Aura triggers publish a constant "true" to WeakAuras, and the engine decides which aura
 -- part is visible. That is only right when the display's combination is
 --   (every other trigger) AND (any Aura trigger)
+-- or every trigger ('All Triggers': one Aura trigger is drawn, the game checks the others, Engine.ApplyAnds).
 -- The other triggers keep running in WeakAuras (combat state, target attackable, talents, items and
 -- cooldowns are plain data on Forever). A custom combination is checked against that shape on every
 -- true/false assignment of its triggers; the verdict is cached per logic text.
@@ -1304,8 +1308,7 @@ local function CombinationOK(data, auraIdx, n)
   local how = data.triggers.disjunctive or "all"
   local nOther = n - #auraIdx
   if how == "all" then
-    if #auraIdx == 1 then return true end
-    return false, T("several Aura triggers combined with 'All Triggers' cannot be expressed by the engine")
+    return true
   elseif how == "any" then
     if nOther == 0 then return true end
     return false, T("Aura triggers combined with other triggers through 'Required for Activation: Any Triggers' cannot be expressed by the engine")
@@ -1338,7 +1341,42 @@ local function CombinationOK(data, auraIdx, n)
     logicVerdicts[cacheKey] = verdict
   end
   if verdict then return true end
-  return false, T("the custom trigger combination must read: (every other trigger) and (any of the Aura triggers)")
+  return false, T("the custom trigger combination must read: (every other trigger) and (any of the Aura triggers); to need all of them, pick 'All Triggers'")
+end
+
+-- 'All Triggers' over several Aura triggers: the index of the one the display draws, the one WeakAuras takes its Dynamic
+-- Information from (the one picked, else the first Aura trigger); nil for any other display. From the data alone: the
+-- texts (TextPlan) ask before there is a plan.
+function Engine.DrawnTrigger(data)
+  local trs = type(data.triggers) == "table" and data.triggers or {}
+  if (trs.disjunctive or "all") ~= "all" then return nil end
+  local first, several, picked
+  for i, tr in ipairs(trs) do
+    if tr and tr.trigger and tr.trigger.type == "aura2" then
+      several = first ~= nil
+      first = first or i
+      if i == trs.activeTriggerMode then picked = i end
+    end
+  end
+  return several and (picked or first) or nil
+end
+
+-- behind a reason that another Aura trigger would not have: which one the display is drawn from (i: the trigger it is about)
+function Engine.DrawnHint(data, i)
+  local drawn = Engine.DrawnTrigger(data)
+  local t = drawn and i and type(data.triggers[i]) == "table" and data.triggers[i].trigger
+  if not drawn or (i and not (t and t.type == "aura2")) then return "" end
+  return T("; with 'All Triggers' the display is drawn from trigger %d ('Dynamic Information' picks another)"):format(drawn)
+end
+
+-- A trigger for which WeakAuras draws copies of the display, when it takes the Dynamic Information from it: one per unit
+-- of several, or with a Clone option (one left ticked on a Totem trigger that names a slot, or is inverse, makes none). A
+-- custom Trigger State Updater may or may not (README: 'Other triggers').
+function Engine.MakesCopies(t)
+  local p = t and t.type ~= "aura2" and t.type ~= "custom" and (Private.event_prototypes or {})[t.event or ""]
+  local how = p and p.statesParameter
+  return (how == "unit" and (Private.multiUnitUnits or {})[t.unit or ""] ~= nil)
+         or ((how == "all" or how == "full") and (t.use_cloneId or (t.use_clones and not (t.use_totemType or t.use_inverse)))) or false
 end
 
 -- Pure function of data (and of the spellbook, for name-based triggers). Returns plan | nil, reasons.
@@ -1386,9 +1424,10 @@ do
 
   -- The one spell a display's Aura trigger names ({ name = } or { id = }), or nil when it names none or several.
   local function SingleSpell(data)
+    local drawn = Engine.DrawnTrigger(data)
     for i, tr in ipairs(type(data.triggers) == "table" and data.triggers or {}) do
       local t = tr and tr.trigger
-      if t and t.type == "aura2" then
+      if t and t.type == "aura2" and (not drawn or i == drawn) then
         local list = {}
         if t.useName and type(t.auranames) == "table" then
           for _, v in ipairs(t.auranames) do if Trim(v) ~= "" then list[#list + 1] = { name = Trim(v) } end end
@@ -1450,8 +1489,8 @@ do
     local parts = ParseText(tostring(text or data.displayText or ""))
     local single, auraIdx = SingleSpell(data)
     -- the Aura trigger whose aura is drawn: the first that is not shown on Missing (a refresh icon's
-    -- Found trigger), else the first one
-    for i, tr in ipairs(type(data.triggers) == "table" and data.triggers or {}) do
+    -- Found trigger), else the first one; with 'All Triggers' SingleSpell's (Engine.DrawnTrigger)
+    for i, tr in ipairs(not Engine.DrawnTrigger(data) and type(data.triggers) == "table" and data.triggers or {}) do
       local t = tr and tr.trigger
       if t and t.type == "aura2" and t.matchesShowOn ~= "showOnMissing" then auraIdx = i; break end
     end
@@ -1462,7 +1501,7 @@ do
         local tn, rest = sym:match("^(%d+)%.(.+)$")
         if tn then
           if tonumber(tn) ~= auraIdx then
-            return nil, T("the text reads trigger %s; the engine draws only the Aura trigger's values"):format(tn)
+            return nil, T("the text reads trigger %s; the engine draws only the Aura trigger's values"):format(tn) .. Engine.DrawnHint(data, tonumber(tn))
           end
           sym = rest
         end
@@ -1545,8 +1584,8 @@ local function TextureFollowsAura(data, no)
   if src ~= -1 then
     local t = type(src) == "number" and type(data.triggers) == "table" and data.triggers[src]
     t = t and t.trigger
-    if not (t and t.type == "aura2" and ps[3] == "expirationTime") then
-      no(T("the Progress Texture's progress source is not the aura's duration"))
+    if not (t and t.type == "aura2" and ps[2] == "expirationTime" and src == (Engine.DrawnTrigger(data) or src)) then
+      no(T("the Progress Texture's progress source is not the aura's duration") .. Engine.DrawnHint(data, src))
     end
   end
 end
@@ -1652,14 +1691,74 @@ function Engine.Classify(data)
     infos[#infos + 1] = AnalyseAuraTrigger(triggers[i].trigger, no, data)
     auraTriggers[i] = true
   end
-  local unit = infos[1].unit
-  for _, inf in ipairs(infos) do
-    if inf.unit ~= unit then no(T("all Aura triggers must watch the same unit")); break end
-  end
   for _, inf in ipairs(infos) do
     if inf.group and #infos > 1 then no(T("a group trigger is engine-driven as the display's only Aura trigger")); break end
   end
   local gates = n - #auraIdx
+  -- 'All Triggers' over several Aura triggers: one is drawn as if it were the only one (below), the others only decide
+  -- whether it shows, each on its own unit (plan.ands: their infos, in the triggers' order; Engine.ApplyAnds)
+  local drawn, ands = Engine.DrawnTrigger(data), nil
+  if drawn then
+    local main, never
+    ands = {}
+    for k, inf in ipairs(infos) do inf.trig = auraIdx[k] end
+    -- an aura both there and missing: a refresh icon left at WA's default combination, most likely
+    for _, f in ipairs(infos) do
+      for _, m in ipairs(infos) do
+        if f.mode == "active" and m.mode == "missing" and f.unit == m.unit and not (f.group or m.group) and #f.ids > 0
+           and triggers[m.trig].trigger.ownOnly ~= false and not Engine.RefreshSameAura(m, f) then
+          never = T("trigger %d waits for an aura and trigger %d for its absence, which 'All Triggers' never shows; for an icon shown while the aura is missing, or while its stacks or time left match, pick %s"):format(f.trig, m.trig,
+            gates == 0 and T("'Any Triggers'") or T("'Custom Function': (every other trigger) and (any of the Aura triggers)"))
+        end
+      end
+    end
+    if never then no(never) end
+    for _, inf in ipairs(infos) do
+      if inf.mode == "always" then no(T("'Show On: Always' cannot be combined with other Aura triggers")) end
+      -- WA counts it as matching while the unit is not there; the game finds no aura on no one
+      if inf.mode == "active" and inf.unit ~= "player" and triggers[inf.trig].trigger.unitExists then
+        no(T("'Show If Unit Does Not Exist' on an 'Aura(s) Found' trigger cannot be combined with other Aura triggers"))
+      end
+      if inf.trig == drawn then
+        main = inf
+      else
+        ands[#ands + 1] = inf
+        if (inf.rem or inf.stacks) and not never then
+          no(T("with 'All Triggers', 'Remaining Time' and 'Stack Count' are engine-driven only on the Aura trigger the display is drawn from (trigger %d; 'Dynamic Information' picks another)"):format(drawn))
+        end
+      end
+    end
+    -- WA's side of it: a trigger that makes WA draw copies, which the engine leaves alone, and custom code that waits for
+    -- news of an Aura trigger, which a delegated one never gives
+    local di = triggers[triggers.activeTriggerMode or 0] and triggers.activeTriggerMode or 1
+    if Engine.MakesCopies(triggers[di].trigger) then
+      no(T("trigger %d makes copies of the display; pick an Aura trigger under 'Dynamic Information'"):format(di))
+    end
+    for i = 1, n do
+      local t = triggers[i] and triggers[i].trigger
+      if t and t.type == "custom" and (t.custom_type == "event" or t.check ~= "update") then
+        for nums in tostring(t.events or ""):upper():gmatch("TRIGGER:([%d:]+)") do
+          for k in nums:gmatch("%d+") do
+            if auraTriggers[tonumber(k)] then no(T("the custom trigger %d waits for news of Aura trigger %s (TRIGGER:%s), which the engine cannot give"):format(i, k, k)) end
+          end
+        end
+      end
+    end
+    infos, auraIdx = { main }, { drawn }
+  end
+  -- the others into the plan: its key (a changed one applies the display again) and the names to resolve again
+  local function gated(plan)
+    plan.ands, plan.drawn = ands, drawn
+    for _, a in ipairs(ands or {}) do
+      plan.key = table.concat({ plan.key, "and", a.mode, a.unit, a.key }, ";")
+      plan.byName = plan.byName or a.byName
+    end
+    return plan
+  end
+  local unit = infos[1].unit
+  for _, inf in ipairs(infos) do
+    if inf.unit ~= unit then no(T("all Aura triggers must watch the same unit")); break end
+  end
 
   -- Missing OR Found with a Stack Count (a refresh icon: absent, or too few stacks): drawn as the Found plan
   -- behind its stack gates, plus the Missing clip outside them (plan.missingPart)
@@ -1678,7 +1777,7 @@ function Engine.Classify(data)
     local inf, ti = infos[1], auraIdx[1]
     if refreshF then inf, ti = refreshF, refreshTi end
     if FOUND_ONLY[rt] and inf.mode and inf.mode ~= "active" then   -- MODE maps showOnActive -> "active"
-      no(T("%s are engine-driven with 'Show On: Aura(s) Found' only (so far)"):format(T(KIND_NAME[rt])))
+      no(T("%s are engine-driven with 'Show On: Aura(s) Found' only (so far)"):format(T(KIND_NAME[rt])) .. Engine.DrawnHint(data))
     end
     if rt == "texture" and inf.mode == "always" then
       no(T("a Texture with 'Show On: Always' shows all the time and needs no engine; pick 'Aura(s) Found' or 'Aura(s) Missing'"))
@@ -1776,7 +1875,8 @@ function Engine.Classify(data)
     end
     local key = table.concat({ unit, inf.mode, inf.key, inf.group and inf.group.key or "",
                                refreshM and ("M:" .. refreshM.key) or "" }, ";")
-    return { unit = unit, filter = inf.filter, filterString = inf.filterString, mode = inf.mode, missingPart = refreshM,
+    return gated({
+             unit = unit, filter = inf.filter, filterString = inf.filterString, mode = inf.mode, missingPart = refreshM,
              candidate = inf.candidate, firstId = inf.firstId, key = key, byDuration = inf.byDuration, warn = inf.warn,
              durationFromSetting = inf.durationFromSetting, fingerprint = inf.fingerprint,
              nameless = inf.nameless, propsText = inf.propsText, propsKey = inf.propsKey,
@@ -1785,11 +1885,11 @@ function Engine.Classify(data)
              unseen = Engine.JoinLists(inf.unseen, refreshM and refreshM.unseen),
              auraTriggers = auraTriggers, gates = gates, stacks = inf.stacks,
              looks = looks, looksKey = looksKey, lookConds = lookConds, lookNotes = lookNotes, timeLooks = timeLooks,
-             durColor = durColor, group = inf.group, buffed = buffedLooks }
+             durColor = durColor, group = inf.group, buffed = buffedLooks })
   end
 
   if rt ~= "icon" then
-    no(T("%s are engine-driven with one Aura trigger without 'Remaining Time' only (so far)"):format(T(KIND_NAME[rt])))
+    no(T("%s are engine-driven with one Aura trigger, or several with 'All Triggers', and without 'Remaining Time' only (so far)"):format(T(KIND_NAME[rt])))
   end
   if data.uid then lateUsers[data.uid] = true end
   local missing, found, remaining = nil, nil, {}
@@ -1817,7 +1917,7 @@ function Engine.Classify(data)
     end
   end
   if found and missing then no(T("'Aura(s) Found' and 'Aura(s) Missing' without 'Remaining Time' cannot be combined (together they are 'Show On: Always'; give the Found trigger a 'Stack Count' for an icon shown while the aura is missing or has too few stacks)")) end
-  if found and not missing and #remaining == 0 then no(T("two 'Aura(s) Found' triggers cannot be combined")) end
+  if found and not missing and #remaining == 0 then no(T("two 'Aura(s) Found' triggers cannot be combined ('All Triggers' shows the display while both auras are there)")) end
   -- a time-left part gets an animated glow through a clip that needs the aura's total duration
   local lateTotal
   for _, rp in ipairs(remaining) do
@@ -1850,12 +1950,13 @@ function Engine.Classify(data)
       byDuration, durationFromSetting, fingerprint = inf.byDuration, inf.durationFromSetting, inf.fingerprint
     end
   end
-  return { unit = unit, mode = "composite", parts = { missing = missing, found = found, remaining = remaining, lateTotal = lateTotal },
+  return gated({
+           unit = unit, mode = "composite", parts = { missing = missing, found = found, remaining = remaining, lateTotal = lateTotal },
            warn = warn, byDuration = byDuration, durationFromSetting = durationFromSetting, fingerprint = fingerprint,
            filter = first.filter, filterString = first.filterString, firstId = first.firstId,
            nameless = (#all == 0 and first.nameless) or nil, propsKey = first.propsKey, propsText = first.propsText,
            key = table.concat(keys, ";"), ids = all, byName = byName, gen = spellbookGen,
-           unresolved = unresolved, unseen = unseen, auraTriggers = auraTriggers, gates = gates }
+           unresolved = unresolved, unseen = unseen, auraTriggers = auraTriggers, gates = gates })
 end
 
 -- Conditions on a delegated Aura trigger never see aura data (only 'Buffed' changes).
@@ -1932,13 +2033,14 @@ local SOUND_ROUTES = {
 }
 
 -- The routes of a plan, or nil: Always shows all the time, so its sounds stay WeakAuras' own; an icon shown only
--- for the time left has none either (no aura event marks the time left), and ApplySounds mutes its sounds.
+-- for the time left has none either (no aura event marks the time left), and ApplySounds mutes its sounds; nor has a
+-- display that needs several auras at once (plan.ands: no aura event marks the moment the last of them comes).
 -- Group triggers play them per member (Engine.SoundTokens): Auto-clone like WA's clones, 'Affected' as a
 -- Found display and 'Unaffected' as a Missing one. A Unit Count shows with the first member who gains (> 0)
 -- or loses (< 100%) the aura and hides with the last, which no aura event marks: 'On Show' only, on each
 -- member's gain or loss. 'All' none: WA plays them as a member's clone comes or goes, not the aura.
 local function SoundRoutes(plan)
-  if not plan or not plan.ids then return nil end
+  if not plan or not plan.ids or plan.ands then return nil end
   if #plan.ids == 0 and not plan.nameless then return nil end
   local g = plan.group
   if g then
@@ -2509,18 +2611,33 @@ function Engine.Explain(data, plan, reasons)
         and (plan.missingPart and T("The glow is drawn only on the live aura.") or T("The glow is drawn only while it runs out."))
         or T("The glow is drawn only while the aura is missing."))
     end
+    if plan.ands then
+      local there, gone, when = {}, {}, {}
+      for _, a in ipairs(plan.ands) do table.insert(a.mode == "missing" and gone or there, a.trig) end
+      if #there > 0 then
+        when[1] = (#there == 1 and T("the aura of trigger %s is there") or T("the auras of triggers %s are all there")):format(table.concat(there, ", "))
+      end
+      if #gone > 0 then
+        when[#when + 1] = (#gone == 1 and T("the aura of trigger %s is missing") or T("the auras of triggers %s are all missing")):format(table.concat(gone, ", "))
+      end
+      txt = txt .. " " .. T("|cff33ff99All Triggers:|r drawn from trigger %d ('Dynamic Information' on the Trigger tab picks another Aura trigger) and shown only while %s, in combat too; the game checks that itself. Whatever reads an aura (icon, time, stacks, texts, conditions, Start and Finish animations) reads trigger %d's.")
+        :format(plan.drawn, table.concat(when, T(" and ")), plan.drawn)
+    end
     if (plan.gates or 0) > 0 then
       txt = txt .. " " .. T("Your other trigger(s) still decide when the display may show at all; WeakAuras checks them itself, which works in combat for plain data (combat state, target attackable or hostile, talents, items, cooldowns) but not for values Forever keeps secret, such as health or power amounts.")
     end
     if plan.nameless then
-      txt = txt .. " " .. T("|cff33ff99By properties:|r no spell is named, so any %s%s counts; the icon is that aura's own. When several match, the game shows one of them.")
+      txt = txt .. " " .. T("|cff33ff99By properties:|r no spell is named, so any %s%s counts; the icon is %s. When several match, the game shows one of them.")
         :format(plan.filter == "HARMFUL" and T("debuff") or T("buff"),
-                plan.propsText and (" " .. T("that is %s"):format(plan.propsText)) or "")
+                plan.propsText and (" " .. T("that is %s"):format(plan.propsText)) or "",
+                Engine.ManualIcon(data) and T("your Manual Icon") or T("that aura's own"))
     elseif plan.propsText then
       txt = txt .. " " .. T("Only auras that are %s count."):format(plan.propsText)
     end
     if plan.byName then
-      txt = txt .. " " .. T("Spell name resolved to id(s) %s (your spellbook ranks and auras seen so far); re-resolved as you learn spells and see auras."):format(table.concat(plan.ids, ", "))
+      local ids = plan.ids
+      for _, a in ipairs(plan.ands or {}) do ids = Engine.JoinLists(ids, a.ids) end
+      txt = txt .. " " .. T("Spell name resolved to id(s) %s (your spellbook ranks and auras seen so far); re-resolved as you learn spells and see auras."):format(table.concat(ids, ", "))
     end
     if WantsRangeGate(data, plan) then
       local spell = RangeSpell(data, plan)
@@ -2531,16 +2648,18 @@ function Engine.Explain(data, plan, reasons)
         txt = txt .. " " .. T("|cffff9933Range gate off:|r %s. Enter a 'Range check spell' you know that has a range, e.g. Auto Shot."):format(why)
       end
     end
-    if plan.byDuration then
-      local okN, spell = pcall(C_Spell.GetSpellName, plan.firstId)
+    local approx = {}                                       -- 'All Triggers': any of its Aura triggers
+    for _, p in ipairs(Engine.JoinLists({ plan }, plan.ands)) do if p.byDuration then approx[#approx + 1] = p end end
+    for _, p in ipairs(approx) do
+      local okN, spell = pcall(C_Spell.GetSpellName, p.firstId)
       spell = (okN and type(spell) == "string" and not issecretvalue(spell) and spell ~= "") and spell or T("the debuff")
       local parts = {}
-      if plan.byDuration > 0 then
-        parts[#parts + 1] = T("lasting at most %s s%s"):format(tostring(plan.byDuration), plan.durationFromSetting and T(" (your setting)") or "")
+      if p.byDuration > 0 then
+        parts[#parts + 1] = T("lasting at most %s s%s"):format(tostring(p.byDuration), p.durationFromSetting and T(" (your setting)") or "")
       else
         parts[#parts + 1] = T("without a duration")
       end
-      local fp = plan.fingerprint
+      local fp = p.fingerprint
       if fp then
         parts[#parts + 1] = (type(fp.dispel) == "string" and fp.dispel ~= "") and T("dispel type %s"):format(fp.dispel) or T("any dispel type")
         local n = 0
@@ -2548,7 +2667,7 @@ function Engine.Explain(data, plan, reasons)
         parts[#parts + 1] = T("%d more of its properties"):format(n)
       end
       txt = txt .. " " .. T("|cffff9933Approximation:|r Blizzard does not let addons tell which debuff on you it is while auras are secret, so this shows a debuff on you that matches %s's fingerprint, learned when it landed on you: %s. A different debuff with exactly the same fingerprint would count too."):format(spell, table.concat(parts, ", "))
-      if fp and fp.flags.isFromPlayerOrPlayerPet == false and (plan.filterString or ""):find("PLAYER") then
+      if fp and fp.flags.isFromPlayerOrPlayerPet == false and (p.filterString or ""):find("PLAYER") then
         txt = txt .. " " .. T("|cffff9933Note:|r %s was not put on you by you, but 'Own Only' is on, so it never counts. Turn 'Own Only' off."):format(spell)
       end
     end
@@ -2557,6 +2676,16 @@ function Engine.Explain(data, plan, reasons)
     elseif plan.warn == "hostile" then
       txt = txt .. " " .. T("|cffff9933Note:|r Blizzard does not let addons pick buffs on hostile units by spell while auras are secret: on an enemy target this display finds nothing (a 'missing' icon shows as missing).")
     end
+    local blind = {}                                        -- 'All Triggers': the same of its other triggers
+    for _, a in ipairs(plan.ands or {}) do
+      if a.warn then blind[a.warn] = (blind[a.warn] and blind[a.warn] .. ", " or "") .. a.trig end
+    end
+    if blind.friendly then
+      txt = txt .. " " .. T("|cffff9933Note:|r Blizzard does not let addons pick debuffs on friendly units by spell while auras are secret: on a friendly target the aura of trigger %s always counts as missing."):format(blind.friendly)
+    end
+    if blind.hostile then
+      txt = txt .. " " .. T("|cffff9933Note:|r Blizzard does not let addons pick buffs on hostile units by spell while auras are secret: on an enemy target the aura of trigger %s always counts as missing."):format(blind.hostile)
+    end
     local routes = not plan.group and SoundRoutes(plan) or nil     -- a group trigger's: its Group line (GroupSoundText)
     local actions = data.actions or {}
     local sounds, played = {}, false
@@ -2564,7 +2693,11 @@ function Engine.Explain(data, plan, reasons)
       local src, why = SoundSource(actions[when])
       local label = when == "start" and T("'On Show'") or T("'On Hide'")
       if src and routes and routes[when] then played = true end
-      if src and routes and plan.nameless then
+      if plan.ands then
+        if src or why == "kit" then
+          sounds[#sounds + 1] = T("%s sound is not played: no aura event marks the moment all of the display's auras match, or stop matching"):format(label)
+        end
+      elseif src and routes and plan.nameless then
         local _, n, fromTables = SeenIds(plan)
         if n > 0 and fromTables > 0 then
           sounds[#sounds + 1] = T("%s sound plays when a matching aura is %s: %d spells, %d of them from the game's own spell tables (client %s), %d learned from auras EverAuras has seen")
@@ -2614,7 +2747,8 @@ function Engine.Explain(data, plan, reasons)
         txt = txt .. " " .. T("|cff33ff99Missing or stacks:|r your icon while the aura is absent, and the live aura (countdown, stacks, swipe) %s. The game compares the stacks itself: a frame around the live aura opens and closes with the engine's own stack bar, and the icon for the absent aura lies outside it."):format(
           when and T("only %s"):format(when) or T("in the looks of your conditions on stacks"))
       else
-        txt = txt .. " " .. T("|cff33ff99Stack Count:|r shown only %s. The game compares the stacks itself: a frame around the display opens and closes with the engine's own stack bar. Sounds still play when the aura comes or goes."):format(when)
+        txt = txt .. " " .. T("|cff33ff99Stack Count:|r shown only %s. The game compares the stacks itself: a frame around the display opens and closes with the engine's own stack bar."):format(when)
+        if not plan.ands then txt = txt .. " " .. T("Sounds still play when the aura comes or goes.") end
       end
     end
     if plan.group then
@@ -2779,17 +2913,27 @@ local function RegionSize(region)
   return math.max(math.floor(w + 0.5), 1), math.max(math.floor(h + 0.5), 1)
 end
 
-local function BuildHost(region, parent)
+local function BuildHost(region, parent, inside)
   -- with the aura containers' ban on layout scripts from the start, so it can hang on a Dynamic Group's
   -- chain of containers; everything of ours is created inside it and inherits the ban. parent: the
-  -- display's host, for a look of conditions on stacks (Engine.ApplyVariants)
-  local host = CreateFrame("Frame", nil, parent or region, "DisableUntrustedLayoutScriptsTemplate")
+  -- display's host, for a member's copy or for a look of conditions on stacks (Engine.ApplyVariants; inside: in
+  -- the display's window)
+  local host = CreateFrame("Frame", nil, inside or parent or region, "DisableUntrustedLayoutScriptsTemplate")
   host:SetAllPoints(parent or region)
   host:SetFrameLevel(parent and parent:GetFrameLevel() or (region:GetFrameLevel() + 1))
   host:Hide()
+  -- a display's window (Engine.ApplyAnds): a plain frame around all it draws, its Missing clip and its looks too. Always
+  -- made, as nothing can be moved into it later; it clips only while the display needs several auras at once. Inside the
+  -- host, which stays ours to level in combat (ApplyEngineFrameLevels).
+  local win
+  if not parent then
+    win = CreateFrame("Frame", nil, host, "DisableUntrustedLayoutScriptsTemplate")
+    win:SetAllPoints(host)
+    win:SetFrameLevel(host:GetFrameLevel())
+  end
   -- the Stack Count gates (Engine.ApplyStacks): plain frames around the container, clipping only while a
   -- stack filter needs them. The container is created inside them: it cannot change parent later.
-  local ge = CreateFrame("Frame", nil, host, "DisableUntrustedLayoutScriptsTemplate")
+  local ge = CreateFrame("Frame", nil, win or host, "DisableUntrustedLayoutScriptsTemplate")
   ge:SetAllPoints(host)
   ge:SetFrameLevel(host:GetFrameLevel())
   local le = CreateFrame("Frame", nil, ge, "DisableUntrustedLayoutScriptsTemplate")
@@ -2805,7 +2949,7 @@ local function BuildHost(region, parent)
   -- TOPLEFT only: the engine sets the container's size (secretly). Nothing of ours ever reads it.
   c:SetPoint("TOPLEFT", host, "TOPLEFT")
   c:SetFrameLevel(host:GetFrameLevel())
-  return host, c, { ge = ge, le = le, an = an }
+  return host, c, { ge = ge, le = le, an = an, win = win }
 end
 
 -- Found / Always: a slot whose button draws the live aura on top of the region.
@@ -3227,7 +3371,7 @@ local function BuildGroup(att, region, plan, m)
   end
   -- Frames anchored to a container that owns an aura group must carry the layout-script aspect
   -- themselves (Blizzard_CustomAuraContainer.lua:317-322); this template is how addons opt in.
-  local clip = CreateFrame("Frame", nil, host, "DisableUntrustedLayoutScriptsTemplate")
+  local clip = CreateFrame("Frame", nil, att.gates and att.gates.win or host, "DisableUntrustedLayoutScriptsTemplate")
   clip:SetClipsChildren(true)
   clip:SetFrameLevel(host:GetFrameLevel())
   local u = clip:CreateTexture(nil, "ARTWORK")
@@ -3523,6 +3667,7 @@ end
 function Engine.SubTextRoles(data)
   local roles, plans, haveP, haveS = {}, {}, nil, nil
   local durTexts = {}       -- the time alone in another form: only when no bare %p or pair takes the time
+  local countTexts = {}     -- the stacks alone with the trigger's number ("%1.s"): likewise
   for i, sub in ipairs(data.subRegions or {}) do
     if sub.type == "subtext" and sub.text_visible ~= false then
       local txt = Trim(sub.text_text)
@@ -3539,6 +3684,9 @@ function Engine.SubTextRoles(data)
           roles[i] = haveP and "time" or "stacks"
         elseif dtp then
           durTexts[#durTexts + 1] = { i = i, tp = dtp }
+        else
+          local ctp = TextPlan(data, txt)
+          if ctp and ctp.kind == "count" and ctp.pure then countTexts[#countTexts + 1] = i end
         end
       end
     end
@@ -3548,6 +3696,9 @@ function Engine.SubTextRoles(data)
   for k, d in ipairs(durTexts) do
     if not haveP and k == 1 then roles[d.i], plans[d.i] = "p", d.tp
     elseif haveP == "pair" then roles[d.i] = "time" end
+  end
+  for k, i in ipairs(countTexts) do
+    if not haveS and k == 1 then roles[i] = "s" elseif haveS == "pair" then roles[i] = "stacks" end
   end
   return roles, plans
 end
@@ -4511,6 +4662,7 @@ local function ApplyBarLook(att, region, data, plan)
     if ok then att.barDirection = dir end
   end
   s.icon:SetShown(data.icon and true or false)
+  if att.region then Engine.SlotIcon(s, att.button, s.icon, data) end      -- not a sorted row's frame (any child's aura)
   if region.icon then s.icon:SetTexCoord(region.icon:GetTexCoord()) end
   local ic = data.icon_color or { 1, 1, 1, 1 }
   s.icon:SetVertexColor(ic[1] or 1, ic[2] or 1, ic[3] or 1, ic[4] or 1)
@@ -5834,6 +5986,22 @@ function Engine.StyleIconLook(icon, cd, region, data)
   pcall(cd.SetHideCountdownNumbers, cd, (not data.cooldown) or data.cooldownTextDisabled or false)
 end
 
+-- WA's Icon Source 'Manual Icon' (0) with an icon picked for it, or nil
+function Engine.ManualIcon(data)
+  return data.iconSource == 0 and data.displayIcon ~= "" and data.displayIcon or nil
+end
+
+-- The icon on an aura button: the aura's own, which the game writes into the texture bound to it (SetIcon), or the
+-- display's Manual Icon: the button lets the texture go (ClearIcon), which keeps the picture it is given here and still
+-- shows and hides with the button. s.manual: let go. A call the game refuses leaves the aura's own. Before the texture
+-- coordinates (an atlas brings its own). Safe time only.
+function Engine.SlotIcon(s, button, icon, data)
+  local tex = Engine.ManualIcon(data)
+  if tex and not s.manual and pcall(button.ClearIcon, button) then s.manual = true
+  elseif s.manual and not tex and pcall(button.SetIcon, button, icon) then s.manual = nil end
+  if tex and s.manual then Private.SetTextureOrAtlas(icon, tex) end
+end
+
 local function ApplySlotLook(att, region, data, plan)
   if att.isText then return ApplyTextLook(att, region, data, plan) end
   if att.isPic then return ApplyPicLook(att, region, data, plan) end
@@ -5850,6 +6018,7 @@ local function ApplySlotLook(att, region, data, plan)
   if att.isBar then return ApplyBarLook(att, region, data, plan) end
   if att.isTex then return ApplyTexLook(att, region, data, plan) end
   local s = att.shadows
+  if att.region then Engine.SlotIcon(s, att.button, s.icon, data) end      -- not a sorted row's frame (any child's aura)
   Engine.StyleIconLook(s.icon, s.cooldown, region, data)
   local found = plan.mode == "active"                  -- Always: the WA icon is always there, so is WA's glow
   local glowSub = found and not plan.noGlow and GlowSub(data) or nil
@@ -5880,10 +6049,8 @@ end
 -- The display's own icon choice: the manual icon when one is set, else the first tracked spell's
 -- texture (plain data, safe time).
 local function DisplayTexture(data, firstId)
-  local tex
-  if data.iconSource == 0 and data.displayIcon and data.displayIcon ~= "" then
-    tex = data.displayIcon
-  elseif firstId then
+  local tex = Engine.ManualIcon(data)
+  if not tex and firstId then
     tex = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(firstId)
   end
   if issecretvalue(tex) then tex = nil end
@@ -6588,6 +6755,7 @@ do
     if rig.pic then CopyPictureLook(rig.pic, region, data)
     elseif rig.text then Engine.CopyPlainText(rig.text, region, data, plan, rig.layer)
     elseif rig.icon then
+      if o.region then Engine.SlotIcon(rig, rig.button, rig.icon, data) end    -- not a sorted row's copy
       Engine.StyleIconLook(rig.icon, rig.cd, region, data)
       -- the display's border moves with the copy (the display's own is shut while the copy plays)
       Engine.StyleBorders(rig, rig.layer, rig.icon, rig.texts or rig.cd, region, o.borderOn and Engine.BorderSpecs(data) or nil)
@@ -7665,6 +7833,9 @@ do
       if p.stacks then
         return nil, T("'%s' uses 'Stack Count' (its place would stay empty while the count does not match)"):format(tostring(id))
       end
+      if p.ands then
+        return nil, T("'%s' needs several auras at once (its place would stay empty while one of them does not match)"):format(tostring(id))
+      end
       -- looks (conditions on the stacks or the time left) are fine: they cover the whole range, so the display
       -- is drawn whenever its aura is up, and all of them sit on the host that moves onto the chain
       if p.group then
@@ -7897,6 +8068,55 @@ do
       pcall(hc.UpdateAllAuras, hc)
     end
     return true
+  end
+
+  -- 'All Triggers' over several Aura triggers (plan.ands): the display draws one of the auras, and only while each of the
+  -- others is there (Aura(s) Found) or gone (Aura(s) Missing) too. The game sees to that: all the display draws lies in
+  -- its WINDOW (BuildHost), a frame FAR px wide and high that hides everything outside it and hangs by its middle on the
+  -- end of a chain of links, one per other trigger. A link is a packed row's: an invisible container on that trigger's
+  -- unit, 1 x 1 px while its aura is gone and, while it is there, FAR px wide (Found) or FAR px high (Missing). The chain
+  -- runs right and down from the display's middle and the window hangs FAR px back per Found trigger: it lies on the
+  -- display while every Found aura is there and no Missing one, and otherwise at least FAR px to the left or below, its
+  -- nearest edge FAR / 2 px from the display's middle. So nothing follows the display's size, and no edge of it ever comes
+  -- near what is drawn. The links lie in the host, outside the window. Safe time only; raises what the game refuses.
+  local FAR = 10000
+  function Engine.ApplyAnds(att, plan)
+    local ands, links = plan.ands or {}, att.andLinks or {}
+    if #ands == 0 and #links == 0 then return end
+    att.andLinks = links
+    local rel, point, x = att.host, "CENTER", 0
+    for i, a in ipairs(ands) do
+      local found = a.mode ~= "missing"
+      local w, h = found and FAR or 1, found and 1 or FAR
+      local l = links[i]
+      if l then
+        SyncMeasure(l.container, KEY, l, a, w, h)
+      else
+        local c = CreateFrame("AuraContainer", nil, att.host, "CustomAuraContainerTemplate")
+        local ok, err = MeasureGroup(c, KEY, a, 1, 1, { elementWidth = w, elementHeight = h })   -- its buttons stay 1 x 1 px
+        if not ok then error(err, 0) end
+        c:SetPoint("TOPLEFT", rel, point)                -- after its group, which makes it fit to hang on a container
+        l = { container = c, filter = a.filterString, pkey = a.key, ew = w, eh = h }
+        links[i] = l
+      end
+      if l.unit ~= a.unit then l.container:SetUnit(a.unit); l.unit, l.member = a.unit, Engine.MemberKey(a.unit) end
+      l.container:Show()
+      rel, point, x = l.container, "BOTTOMRIGHT", found and x - FAR or x
+    end
+    for i = #ands + 1, #links do links[i].container:Hide(); links[i].unit = nil end
+    local at = #ands .. "/" .. x                         -- hung again only when its place changes
+    if att.winAt == at then return end
+    att.winAt = nil
+    local win = att.gates.win
+    win:ClearAllPoints()
+    if #ands > 0 then
+      win:SetSize(FAR, FAR)
+      win:SetPoint("CENTER", rel, point, x, 0)
+    else
+      win:SetAllPoints(att.host)
+    end
+    win:SetClipsChildren(#ands > 0)
+    att.winAt = at
   end
 
   -- The host hangs 1 px into its link; across the chain it keeps WA's own place (WA's alignment).
@@ -8273,7 +8493,7 @@ do
     if space < 0 then return nil, T("its spacing is negative") end
     local ids = Dyn.Members(gdata)
     if #ids == 0 then return nil, T("it has no loaded children") end
-    local tplLook, unit, filterString, otherKey, w, h, first, kind, borderLooks
+    local tplLook, unit, filterString, otherKey, w, h, first, kind, borderLooks, manualIcon
     local union, unionList = {}, {}
     -- the frames show more than one spell's name, or icon (Engine.DrawPlainSubs)
     local rowSpell, rowIcon, manySpells, manyIcons = nil, nil, false, false
@@ -8295,12 +8515,13 @@ do
       -- looks that change only the border: the row draws the first child's own border (noted below)
       local borderOnly = p.looks and not p.timeLooks and Engine.LooksBorder(cd, p.looks, true)
       if borderOnly then borderLooks = true end
-      if p.parts or p.group or p.missingPart or p.mode ~= "active" or p.stacks or (p.looks and not p.timeLooks and not borderOnly) then
+      if p.ands or p.parts or p.group or p.missingPart or p.mode ~= "active" or p.stacks or (p.looks and not p.timeLooks and not borderOnly) then
         return nil, T("'%s' is not a plain 'Aura(s) Found' display (a group sorted by the time left draws those, so far)"):format(tostring(id))
       end
       if p.nameless or p.byDuration then
         return nil, T("'%s' does not pick its aura by spell (a group sorted by the time left needs spells)"):format(tostring(id))
       end
+      if Engine.ManualIcon(cd) and (kind ~= "aurabar" or cd.icon) then manualIcon = true end
       local look = {}
       for _, k in ipairs(kind == "aurabar" and Dyn.BAR_LOOK_KEYS or LOOK_KEYS) do look[#look + 1] = Ser(cd[k]) end
       look[#look + 1] = Ser(cd.subRegions)
@@ -8362,6 +8583,10 @@ do
     if borderLooks then
       notes = notes or {}
       notes[#notes + 1] = T("a Stacks condition changes the border; a sorted row draws every frame with the first child's border")
+    end
+    if manualIcon then
+      notes = notes or {}
+      notes[#notes + 1] = T("the Manual Icon (a frame cannot tell whose aura it shows, so each shows its aura's own icon)")
     end
     -- the row's signature (a new one builds the row again), the Start's part below; with which of the first child's
     -- sub-texts its frames draw as static texts (the child's conditions and custom code decide it: Engine.PlainSubText)
@@ -9100,7 +9325,7 @@ do
         if not v then
           v = { region = region, shadows = {}, isBar = att.isBar, isTex = att.isTex, isPic = att.isPic,
                 isMotion = att.isMotion, isModel = att.isModel, isText = att.isText, variantOf = att }
-          v.host, v.container, v.gates = BuildHost(region, att.host)
+          v.host, v.container, v.gates = BuildHost(region, att.host, att.gates.win)
           att.variants[i] = v
         end
         if not v.slotBuilt then
@@ -9752,7 +9977,7 @@ do
     placeQueued, refreshQueued = false, false
     if refresh then
       for _, att in pairs(attachments) do
-        if att.active and (att.copies or UNIT_OK[att.unit or ""] == "group") then
+        if att.active and (att.copies or Engine.Watches(att, "group")) then
           Run("copies: refresh", Engine.RefreshContainers, att, true)
         end
       end
@@ -9801,6 +10026,22 @@ do
   end
 end
 
+-- WA's own cooldown swipe and its numbers on an icon: they run on the trigger WA takes the progress from, which may be no Aura
+-- trigger (a spell's cooldown, a cast), and would stand on an empty spot while the engine draws nothing. While the engine draws
+-- the icon (shown false) they lie under WA's hidden frame, and afterwards where they were, at WA's level (Icon.lua).
+function Engine.OwnSwipe(att, region, shown)
+  local cd, away = region.cooldown, WA.HiddenFrames
+  if type(cd) ~= "table" or not away then return end
+  if not shown and not att.swipeFrom then
+    att.swipeFrom = cd:GetParent()
+    cd:SetParent(away)
+  elseif shown and att.swipeFrom then
+    cd:SetParent(att.swipeFrom)
+    cd:SetFrameLevel(region:GetFrameLevel())
+    att.swipeFrom = nil
+  end
+end
+
 local function TurnOff(att, region, data, mode)
   if att.host then att.host:Hide() end
   pcall(Dyn.Leave, att, region, data)
@@ -9814,7 +10055,7 @@ local function TurnOff(att, region, data, mode)
   elseif att.isMotion then Engine.SetMotionVisuals(region, true)
   elseif att.isModel then Engine.SetModelVisuals(region, true)
   elseif att.isText then SetTextVisuals(region, true)
-  elseif region.icon then region.icon:Show() end
+  elseif region.icon then region.icon:Show(); Engine.OwnSwipe(att, region, true) end
   SetMirroredShown(att, true)
   -- what the look this apply started from hid, if a part of the new one was set up already (Engine.HandBack)
   if att.handBack and att.handBack ~= att.mirrored then
@@ -9920,6 +10161,13 @@ local function ApplyUnguarded(region)
     att.stackWarned = true
     WA.prettyPrint(("%s: engine stack count failed: %s"):format(tostring(region.id), tostring(errSt)))
   end
+  -- 'All Triggers': its other Aura triggers (plan.ands). Without its window it would show whenever the drawn aura does, so a
+  -- display whose window the game refuses is not drawn at all (below)
+  local okW, errW = pcall(Engine.ApplyAnds, att, plan)
+  if not okW and not att.andsWarned then
+    att.andsWarned = true
+    WA.prettyPrint(("%s: engine All Triggers failed, so it is not drawn: %s"):format(tostring(region.id), tostring(errW)))
+  end
   att.kind = kind
   if att.unit ~= plan.unit then c:SetUnit(plan.unit); att.unit = plan.unit; att.member = Engine.MemberKey(plan.unit) end
 
@@ -9970,7 +10218,7 @@ local function ApplyUnguarded(region)
   elseif att.isMotion then Engine.SetMotionVisuals(region, false)
   elseif att.isModel then Engine.SetModelVisuals(region, false)
   elseif att.isText then SetTextVisuals(region, false)
-  else region.icon:SetShown(plan.mode == "always") end
+  else region.icon:SetShown(plan.mode == "always"); Engine.OwnSwipe(att, region, plan.mode == "always") end
   if region.tooltipFrame then region.tooltipFrame:EnableMouseMotion(false) end
   if kind == "slot" then pcall(att.button.SetFrameLevel, att.button, c:GetFrameLevel()) end
   if kind == "composite" then
@@ -10022,7 +10270,7 @@ local function ApplyUnguarded(region)
       WA.prettyPrint(("%s: engine dynamic group failed: %s"):format(tostring(region.id), tostring(errD)))
     end
   end
-  att.host:Show()
+  if okW then att.host:Show() else att.host:Hide() end
   att.mode, att.active, att.sig = "on", true, att.wantSig
   -- a text centred before its font was loaded (Engine.PlaceChain): applied again on the next Sync
   if Engine.chainRetry[region] then Engine.chainRetry[region] = nil; att.sig = nil end
@@ -10626,11 +10874,21 @@ QueueSpellbookRefresh = function()
 end
 
 ---------------------------------------------------------------------------- events
+-- whether a display has a container on this unit ("group": on a party or raid token): its own, or a link of its window's
+-- (Engine.ApplyAnds)
+function Engine.Watches(att, unit)
+  local function on(u) return u ~= nil and (u == unit or UNIT_OK[u] == unit) end
+  if on(att.unit) then return true end
+  for _, l in ipairs(att.andLinks or {}) do if on(l.unit) then return true end end
+  return false
+end
+
 -- onlyChanged (a roster change): only the containers whose token now stands for someone else, or for no
--- one, or cannot be told; the others still watch the right member (and refresh themselves on UNIT_AURA)
-function Engine.RefreshContainers(att, onlyChanged)
+-- one, or cannot be told; the others still watch the right member (and refresh themselves on UNIT_AURA).
+-- unit (a new target, focus or pet): only the containers on it
+function Engine.RefreshContainers(att, onlyChanged, unit)
   local function one(a)
-    if not (a and a.container) then return end
+    if not (a and a.container) or (unit and a.unit ~= unit) then return end
     local m = a.unit and Engine.MemberKey(a.unit)
     if onlyChanged and m ~= nil and m == a.member then return end
     a.member = m
@@ -10640,6 +10898,7 @@ function Engine.RefreshContainers(att, onlyChanged)
     if rig and rig.on then pcall(rig.container.UpdateAllAuras, rig.container) end
   end
   one(att)
+  for _, l in ipairs(att.andLinks or {}) do one(l) end
   for i = 2, 4 do one(att.variants and att.variants[i]) end
   for _, cp in pairs(att.copies or {}) do one(cp) end
   for _, cp in pairs(att.fcopies or {}) do one(cp) end
@@ -10712,9 +10971,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     -- the display (its looks of conditions on stacks or the time left have their own). On a roster change
     -- only the tokens that now stand for someone else; the copies are shown the next frame, those on unit
     -- frames placed then and once more the frame after (Engine.QueueRosterPlace).
-    if att.active and (event == "PLAYER_ENTERING_WORLD" or att.unit == unit
-                       or (roster and (UNIT_OK[att.unit or ""] == "group" or att.copies))) then
-      Engine.RefreshContainers(att, roster)
+    if att.active and (event == "PLAYER_ENTERING_WORLD" or (unit and Engine.Watches(att, unit))
+                       or (roster and (Engine.Watches(att, "group") or att.copies))) then
+      Engine.RefreshContainers(att, roster, unit)
       if att.copies then
         if att.copyLayout == "frame" then Engine.QueueRosterPlace() else Engine.QueueGate() end
       end

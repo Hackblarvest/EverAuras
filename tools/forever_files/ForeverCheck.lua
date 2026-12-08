@@ -47,6 +47,8 @@ C.FEATURES = {
       "r:post.SetUnit", "r:post.UpdateAllAuras",
       "e:PLAYER_REGEN_ENABLED", "e:PLAYER_ENTERING_WORLD", "e:PLAYER_TARGET_CHANGED", "e:PLAYER_FOCUS_CHANGED",
       "e:UNIT_PET" } },
+  -- the aura button lets its icon texture go, and takes it back when the display's Icon Source changes (Engine.SlotIcon)
+  { name = "Manual Icon", items = { "r:post.ClearIcon", "r:post.SetIcon" } },
   { name = "Countdown numbers like the buff frame", items = {
       "f:C_StringUtil.CreateNumericRuleFormatter", "r:init.SetCountdownFormatter", "b:countdown" } },
   { name = "Progress Bars", fallback = true, items = {
@@ -151,6 +153,7 @@ local INIT = {
     Rec(res, "init.SetMouseClickEnabled", b.SetMouseClickEnabled, b, false)
     Rec(res, "init.EnableMouseMotion", b.EnableMouseMotion, b, false)
     Rec(res, "init.SetIcon", b.SetIcon, b, icon)
+    rig.icon = icon
     if okC then
       Rec(res, "init.SetDurationCooldown", b.SetDurationCooldown, b, cd)
       local fmt = Private.ForeverAuraCountdownFormatter and Private.ForeverAuraCountdownFormatter()
@@ -344,6 +347,11 @@ local function PostCalls(rig)
     Rec(res, "post.SetAuraSlotEnabled", c.SetAuraSlotEnabled, c, SLOT.icon, true)
     Rec(res, "post.SetUnit", c.SetUnit, c, "player")
     Rec(res, "post.UpdateAllAuras", c.UpdateAllAuras, c)
+  end
+  local i = B.icon
+  if i then
+    Rec(res, "post.ClearIcon", i.ClearIcon, i)
+    if rig.icon then Rec(res, "post.SetIcon", i.SetIcon, i, rig.icon) end
   end
   local s, I = B.stack, Enum and Enum.StatusBarInterpolation
   if s and rig.stackBar then
