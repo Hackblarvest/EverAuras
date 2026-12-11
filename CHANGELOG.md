@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.1 (2026-12-11)
+
+- **Spell cooldowns that were already running when you started your computer now show their real time.** The game
+  counts time from the moment the computer starts, so such a cooldown (a profession cooldown such as Mooncloth or a
+  transmute) begins before zero. With the default *Track Cooldowns* setting (*Auto*), its start reached the display
+  without the correction WeakAuras makes for it: an icon showed the cooldown's whole length, standing still
+  (Mooncloth "4d"), and `%p`, the *Remaining Time* filter and *Remaining Duration* conditions read about fifty days.
+  Set to *Cooldown*, the times were right, but the icon stood still in the same way and *Show: On Cooldown* hid the
+  cooldown. Now they read the real time left, the icon counts down to the real end, and *Show: On Cooldown* shows
+  such a cooldown. Its swipe runs from the moment the computer started, so it shows more time left than there is;
+  the countdown numbers are right. Your auras need no change. Thanks to XC-D for the detailed report
+  ([issue #4](https://github.com/Hackblarvest/EverAuras/issues/4)).
+- Icons that WeakAuras draws itself (not engine-driven ones) also count down correctly for a long buff that began
+  before the computer started: their swipe and its numbers stood still at the whole duration.
+
 ## 1.2.0 (2026-12-08)
 
 - **A display can wait for several auras at once, in combat too: Aura triggers combined with *All Triggers* are now
