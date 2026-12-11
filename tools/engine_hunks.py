@@ -83,8 +83,9 @@ BUFFTRIGGER2_HUNKS = [
      "  if triggerInfo.groupTrigger and not triggerInfo.engineDelegated then -- Forever: nothing to recheck\n    groupScanFuncs[triggerInfo.unit] = groupScanFuncs[triggerInfo.unit] or {}\n"),
 ]
 
-# Prototypes.lua: the Spell Known helper, and the Crowd Controlled trigger, whose loss-of-control data the game keeps
-# secret (upstream has no secret path for it). Upstream now covers the rest on Forever itself (queued spells
+# Prototypes.lua: the Spell Known helper, the Crowd Controlled trigger, whose loss-of-control data the game keeps
+# secret (upstream has no secret path for it), and Show: On Cooldown for a cooldown cast before the computer
+# booted (issue #4, with the GenericTrigger.lua hunk). Upstream now covers the rest on Forever itself (queued spells
 # 034d0c5, Spell Usable in combat bf5f5b3, %p on secret durations 7584179).
 PROTOTYPES_HUNKS = [
     # Spell Known helper: IsSpellKnown moved to C_SpellBook on Forever
@@ -185,6 +186,12 @@ PROTOTYPES_HUNKS = [
      "        hidden = true,\n"
      "        test = \"inverse ~= show and not (inverse and unknown)\", -- Forever: Inverse only where no crowd control is known\n"
      "      },\n"),
+    # Cooldown Progress (Spell), Show: On Cooldown. With the GenericTrigger.lua hunk (issue #4) a cooldown cast before
+    # the computer booted starts below zero (GetTime() counts from the boot), and upstream's 'startTime > 0' would hide
+    # it for the whole cooldown. Off cooldown the start reads 0; a paused cooldown keeps upstream's test.
+    ('        showOnCheck = "(isSecret and isReady ~= true) or (not isSecret and startTime and startTime > 0 and not gcdCooldown)";\n',
+     '        -- Forever: a cooldown cast before the computer booted starts below zero (GenericTrigger.lua, issue #4)\n'
+     '        showOnCheck = "(isSecret and isReady ~= true) or (not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)";\n'),
 ]
 
 # Options addon. Upstream builds the full spell cache on Forever since a236d29; three Cache.lua hunks make
@@ -414,6 +421,40 @@ end
          '        -- Forever: through the shim in Compatibility.lua, which also sees Shaman imbues\n        _, mh_rem, mh_charges, mh_EnchantID, _, oh_rem, oh_charges, oh_EnchantID, _, rw_rem, rw_charges, rw_EnchantID = Private.ExecEnv.GetWeaponEnchantInfo();\n'),
         ("    if M33kAuras.IsTWW() then\n      return C_Spell.GetSpellLossOfControlCooldown(identifier)\n    else\n      return GetSpellLossOfControlCooldown(identifier)\n    end\n",
          "    -- Forever has neither API: answer 'no loss of control' instead of erroring\n    local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown) or GetSpellLossOfControlCooldown\n    if getLoC then\n      return getLoC(identifier)\n    end\n"),
+        # Cooldowns cast before the computer booted (issue #4). GetTime() counts from the boot, so such a cooldown starts
+        # below zero, and C_Spell.GetSpellCooldown hands that start out wrapped by 2^32 ms (Mooncloth: 4154336.692 at
+        # GetTime() 108977.2, really -140630.6). GetSpellCooldownUnified undoes the wrap, but only on startTimeCooldown:
+        # M33kAuras 3c02230 moved the copy of its unified values (returns 3-4, which Track Cooldowns 'Auto', the default,
+        # reads) above the secrecy test, while WeakAuras takes them after its workarounds. Take them again there; the
+        # secret branch is untouched. Track 'Auto' so also gets WeakAuras' other two workarounds again, as Track
+        # 'Cooldown' and WeakAuras have them: a cooldown above a week reads as none, and one on hold for 0.5 s or less as
+        # ready. The Icon.lua hunks draw the negative start.
+        ('        unifiedCooldownBecauseRune = cooldownBecauseRune\n'
+         '      end\n'
+         '\n'
+         '      if (charges == nil) then\n',
+         '        unifiedCooldownBecauseRune = cooldownBecauseRune\n'
+         '      end\n'
+         '\n'
+         '      -- Forever: the unified values again, after the workarounds above, where WeakAuras takes them. Copied before\n'
+         '      -- them (3c02230), a cooldown cast before the computer booted kept its start wrapped by 2^32 ms (issue #4).\n'
+         '      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n'
+         '\n'
+         '      if (charges == nil) then\n'),
+    ],
+    # Icon.lua (issue #4): the cooldown swipe of a time that began before the computer booted. Cooldown:SetCooldown wraps
+    # a start below zero by 2^32 ms (GetCooldownTimes() reads 4154336696 ms for a start of -140630.6 s) and stands still
+    # at the whole duration; SetCooldownFromExpirationTime starts the swipe at the boot and keeps the true end (1 ms and
+    # 201369392 ms), so the countdown is right. The three places that set a timed swipe use it then.
+    "M33kAuras/RegionTypes/Icon.lua": [
+        ('-- WoW API\nlocal _G = _G\n',
+         '-- WoW API\nlocal _G = _G\n\n-- Forever (issue #4): a start below zero - a cooldown or aura that began before the computer booted, as GetTime()\n-- counts from the boot - wraps by 2^32 ms (49.7 days) in Cooldown:SetCooldown, and the swipe then stands still at its\n-- whole duration ("4d" on a Mooncloth with 25 h left). SetCooldownFromExpirationTime keeps the true end (the game starts\n-- such a swipe at the boot instead), so the countdown is right. A start of zero or more is drawn as before.\nlocal function ForeverSetCooldown(cooldown, expirationTime, duration, modRate)\n  local start = expirationTime - duration\n  if start < 0 and cooldown.SetCooldownFromExpirationTime then\n    cooldown:SetCooldownFromExpirationTime(expirationTime, duration, modRate or 1)\n  else\n    cooldown:SetCooldown(start, duration, modRate)\n  end\nend\n'),
+        ('      cooldown:SetCooldown(cooldown.expirationTime - cooldown.duration,\n                           cooldown.duration,\n                           cooldown.useCooldownModRate and cooldown.modRate or nil)\n',
+         '      ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                         cooldown.useCooldownModRate and cooldown.modRate or nil)\n'),
+        ('        cooldown:SetCooldown(self.expirationTime - self.duration, self.duration,\n                             cooldown.useCooldownModRate and self.modRate or nil)\n',
+         '        ForeverSetCooldown(cooldown, self.expirationTime, self.duration,\n                           cooldown.useCooldownModRate and self.modRate or nil)\n'),
+        ('        cooldown:SetCooldown(cooldown.expirationTime - cooldown.duration,\n                             cooldown.duration,\n                             cooldown.useCooldownModRate and cooldown.modRate or nil);\n',
+         '        ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                           cooldown.useCooldownModRate and cooldown.modRate or nil);\n'),
     ],
     "M33kAuras/M33kAuras.lua": [
         ("  local currentErrorHandlerContext\n  local function waErrorHandler(errorMessage)\n",
@@ -537,7 +578,8 @@ CHECKS = {
         'return M33kAuras.GetDurationObjectValue(remaining, "remaining", formatter)',
         "if data and hasanysecretvalues(data.locType, data.lockoutSchool, data.spellID, data.startTime, data.duration) then",
         'name = "secretValuesDescription", -- Forever',
-        'test = "inverse ~= show and not (inverse and unknown)"'],
+        'test = "inverse ~= show and not (inverse and unknown)"',
+        "(not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)"],
     "M33kAuras/Init.lua": ["M33kAurasSaved.migrationDisabled = true"],
     "M33kAuras/M33kAuras.lua": ["local internalVersion = 90\n",
         '      if M33kAuras.IsForever() then\n        shouldBeLoaded = loadFunc and loadFunc("ScanForLoads_Auras",',
@@ -552,7 +594,12 @@ CHECKS = {
     "M33kAuras/GenericTrigger.lua": ["local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown)",
         "= Private.ExecEnv.GetWeaponEnchantInfo();",
         "if maxRank and C_Spell.IsCurrentSpell(maxRank) then",
-        'if M33kAuras.IsRetail() or M33kAuras.IsForever() then\n        tenchFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")'],
+        'if M33kAuras.IsRetail() or M33kAuras.IsForever() then\n        tenchFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")',
+        "      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n\n      if (charges == nil) then"],
+    "M33kAuras/RegionTypes/Icon.lua": ["local function ForeverSetCooldown(cooldown, expirationTime, duration, modRate)",
+        '      ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                         cooldown.useCooldownModRate and cooldown.modRate or nil)\n',
+        '        ForeverSetCooldown(cooldown, self.expirationTime, self.duration,\n                           cooldown.useCooldownModRate and self.modRate or nil)\n',
+        '        ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                           cooldown.useCooldownModRate and cooldown.modRate or nil);\n'],
     "M33kAurasOptions/Cache.lua": ["return C_SpellBook.IsSpellKnown(spellID)",
         "spellCache.ForeverSeedSpellbook() -- Forever: the player's own spells",
         "spellCache.ForeverSeedSpellbook() -- Forever: spells learned since the last build",
