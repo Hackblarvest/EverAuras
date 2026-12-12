@@ -76,6 +76,12 @@ end
 --    has switched off on Forever (it uses Class); a load option forever_spec of their own.
 --  * "flow" groups: plain groups (blizzardFlow*) whose children all sit at one point and are laid out
 --    in a row by them; Power triggers hidden by a condition on their percentage (secret on Forever).
+--  * later strings (data version 94): more filters on the same trigger - isPriorityAura and isRoleAura, which
+--    this addon has no filter for, and useUnitRoles with unitRoles on group units, which it does have (Filter by
+--    Group Role) but the engine cannot draw in combat - plus sub-elements of types of their own (subcdmdispel,
+--    subcdmdispelborder). The trigger matches without those filters; the sub-elements, which nothing here draws
+--    and which would shift the numbering conditions and anchors use ('sub.<n>.'), are removed with those
+--    references renumbered, as deleting a sub-element does. The import's chat line names all of it.
 local FOREIGN_FROM = 91         -- data versions from here on that this addon did not write
 local SHARED_STEP = 87          -- WeakAuras' and M33kAuras' data steps are the same up to here; 88-90 differ
 local OPS = { ["=="] = "==", ["="] = "==", ["~="] = "~=", ["!="] = "~=",
@@ -128,6 +134,13 @@ end
 local function NumberString(v)
   local n = tonumber(v)
   return n and tostring(n) or nil
+end
+
+-- a name from the import string as the chat line shows it: plain and short, else 'other'
+local function Plain(v)
+  local s = tostring(v)
+  if #s <= 40 and s:match("^[%w_]+$") then return s end
+  return "other"
 end
 
 local function IsForeignData(d)
@@ -186,7 +199,7 @@ local function TranslateAuraTrigger(t, report)
     t.ownOnly = filters.PLAYER == true or nil
     for key, on in pairs(filters) do
       if on == true and key ~= "PLAYER" then
-        local what = tostring(key)
+        local what = Plain(key)
         report.filters[what] = (report.filters[what] or 0) + 1   -- no such filter here: matches without it
       end
     end
@@ -218,6 +231,14 @@ local function TranslateAuraTrigger(t, report)
         showOn = "showOnActive"            -- the clones are found auras
       end
     end
+  end
+  -- their later filters on the same trigger: priority / role auras are not here, so the trigger matches without
+  -- them; their group-role filter (group units only) is here as Filter by Group Role, which the engine cannot draw
+  -- in combat, so it is left out too and named on its own
+  if t.isPriorityAura == true then report.filters["priority auras only"] = (report.filters["priority auras only"] or 0) + 1 end
+  if t.isRoleAura == true then report.filters["role auras only"] = (report.filters["role auras only"] or 0) + 1 end
+  if group and t.useUnitRoles == true and type(t.unitRoles) == "table" and next(t.unitRoles) ~= nil then
+    report.roleFilters = report.roleFilters + 1
   end
   return showOn, group
 end
@@ -398,6 +419,52 @@ local function TranslatePowerHide(d)
   return false
 end
 
+-- Sub-elements of a type this addon does not have: nothing here draws them, and kept they would shift the numbering
+-- that conditions and other sub-elements' anchors use ('sub.<n>.'), so they go, and those references are renumbered
+-- the way deleting a sub-element renumbers them (one that pointed at a removed sub-element is cleared). Counted by
+-- type for the chat line. Returns true when any was removed.
+local function DropUnknownSubRegions(d, known, report)
+  if type(d.subRegions) ~= "table" then return false end
+  local keep, newIndex, dropped = {}, {}, false
+  for i, sub in ipairs(d.subRegions) do
+    local st = type(sub) == "table" and sub.type
+    if type(st) == "string" and known[st] == nil then
+      local what = Plain(st)
+      report.subTypes[what] = (report.subTypes[what] or 0) + 1
+      dropped = true
+    else
+      keep[#keep + 1] = sub
+      newIndex[i] = #keep
+    end
+  end
+  if not dropped then return false end
+  local function Renumber(ref)
+    if type(ref) ~= "string" then return ref end
+    local n, rest = ref:match("^sub%.(%d+)%.(.*)$")
+    if not n then return ref end
+    local to = newIndex[tonumber(n)]
+    return to and ("sub.%d.%s"):format(to, rest) or nil
+  end
+  if type(d.conditions) == "table" then
+    for _, condition in ipairs(d.conditions) do
+      if type(condition) == "table" and type(condition.changes) == "table" then
+        for _, change in ipairs(condition.changes) do
+          if type(change) == "table" and change.property ~= nil then change.property = Renumber(change.property) end
+        end
+      end
+    end
+  end
+  for _, sub in ipairs(keep) do
+    if type(sub) == "table" then
+      if sub.anchor_area ~= nil then sub.anchor_area = Renumber(sub.anchor_area) end
+      if sub.anchor_point ~= nil then sub.anchor_point = Renumber(sub.anchor_point) end
+    end
+  end
+  for i = #d.subRegions, 1, -1 do d.subRegions[i] = nil end
+  for i, sub in ipairs(keep) do d.subRegions[i] = sub end
+  return true
+end
+
 -- one aura or group, in place. Returns true when anything was changed.
 local function AdoptOne(d, report, lookup)
   if type(d) ~= "table" then return false end
@@ -423,6 +490,11 @@ local function AdoptOne(d, report, lookup)
     end
   end
   local foreign = IsForeignData(d)
+  -- sub-elements of a type this addon does not have (only on foreign data: this addon's own is never touched)
+  local known = Private.subRegionTypes
+  if (foreign or next(triggerOf)) and type(known) == "table" and DropUnknownSubRegions(d, known, report) then
+    changed = true
+  end
   -- their flow groups also come at older data versions (only they write these fields)
   if TranslateFlowGroup(d, lookup, report) then changed = true end
   if type(d.conditions) == "table" then
@@ -464,7 +536,7 @@ end
 -- children (before the import's version check), or one aura at PreAdd (quiet). Safe to call on any data.
 function ForeverImport.AdoptForeign(data, children, quiet)
   local report = { auras = 0, triggers = 0, missing = {}, conditions = {}, highlights = 0, specLoads = 0, filters = {},
-                   powerGates = 0, flowKept = 0 }
+                   powerGates = 0, flowKept = 0, subTypes = {}, roleFilters = 0 }
   -- the import's own auras by id (its children are not saved yet), else the saved ones
   local byId = {}
   if type(data) == "table" and data.id ~= nil then byId[data.id] = data end
@@ -503,6 +575,17 @@ function ForeverImport.AdoptForeign(data, children, quiet)
       table.sort(filters)
       msg = msg .. (" Aura filters that are not here, so those triggers match without them: %s.")
         :format(table.concat(filters, ", "))
+    end
+    if report.roleFilters > 0 then
+      msg = msg .. (" Their group-role filter is left out of %d trigger(s): Filter by Group Role would keep a display from"
+        .. " being drawn in combat."):format(report.roleFilters)
+    end
+    local subs = {}
+    for st, n in pairs(report.subTypes) do subs[#subs + 1] = ("%s (%d)"):format(st, n) end
+    if #subs > 0 then
+      table.sort(subs)
+      msg = msg .. (" Sub-elements of types that are not here were removed (nothing here draws them): %s.")
+        :format(table.concat(subs, ", "))
     end
     if report.flowKept > 0 then
       msg = msg .. (" %d of their flow group(s) stay plain groups (children on different anchors, or groups inside).")

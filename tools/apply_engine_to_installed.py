@@ -69,12 +69,10 @@ def main():
     except ImportError:
         print("  (luaparser not available - syntax not verified)")
         return
-    for rel in ("M33kAuras/BuffTrigger2.lua", "M33kAuras/Prototypes.lua", "M33kAuras/ForeverEngineAura.lua",
-                "M33kAuras/ForeverManaRegen.lua", "M33kAuras/ForeverGate.lua", "M33kAuras/ForeverImport.lua", "M33kAuras/Init.lua",
-                "M33kAuras/ForeverGlow.lua", "M33kAuras/ForeverDispelData.lua", "M33kAuras/ForeverCheck.lua",
-                "M33kAurasOptions/ForeverEngineAuraOptions.lua", "M33kAurasOptions/Cache.lua", "M33kAurasOptions/BuffTrigger2.lua",
-                "M33kAuras/M33kAuras.lua", "M33kAuras/Compatibility.lua", "M33kAuras/GenericTrigger.lua",
-                "M33kAuras/RegionTypes/Icon.lua"):
+    # every Lua file the hunks touch or add, so a newly patched file is never left out
+    lua_files = ["M33kAuras/BuffTrigger2.lua", "M33kAuras/Prototypes.lua"] + list(OPTIONS_HUNKS) + list(CORE_HUNKS) \
+        + [rel for _, rel in NEW_FILES]
+    for rel in sorted({r for r in lua_files if r.endswith(".lua")}):
         p = os.path.join(ADDONS, rename(rel))
         try:
             ast.parse(io.open(p, encoding="utf-8", errors="replace").read())

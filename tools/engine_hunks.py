@@ -415,6 +415,12 @@ do
   end
 end
 """),
+        # Auras written for another WeakAuras port on Forever call the addon by that port's name (ScanEvents, GetData,
+        # IsOptionsOpen ...). Inside aura code it means this addon too, as the WeakAuras name does, also when that addon
+        # is installed as well (auras run here, so their calls belong here); outside aura code nothing changes. Anchored after the hunk above (on the upstream line its block is followed by), so
+        # that hunk's text stays in one piece and a second run of the patches changes nothing.
+        ('-- WORKAROUND API which return Mixin\'d values need those mixin "rawgettable" in caller\'s fenv #5071\n',
+         '-- Forever: auras written for another WeakAuras port on this client call the addon by that port\'s name. Inside aura\n-- code that name means this addon too, like the WeakAuras name, also when that port is loaded as well: the\n-- WeakAuras functions those auras call are the same here, and one only that port has is a nil field. Outside aura\n-- code nothing changes.\noverridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras\n\n-- WORKAROUND API which return Mixin\'d values need those mixin "rawgettable" in caller\'s fenv #5071\n'),
     ],
     "M33kAuras/GenericTrigger.lua": [
         ('        _, mh_rem, mh_charges, mh_EnchantID, _, oh_rem, oh_charges, oh_EnchantID, _, rw_rem, rw_charges, rw_EnchantID = GetWeaponEnchantInfo();\n',
@@ -455,6 +461,14 @@ end
          '        ForeverSetCooldown(cooldown, self.expirationTime, self.duration,\n                           cooldown.useCooldownModRate and self.modRate or nil)\n'),
         ('        cooldown:SetCooldown(cooldown.expirationTime - cooldown.duration,\n                             cooldown.duration,\n                             cooldown.useCooldownModRate and cooldown.modRate or nil);\n',
          '        ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                           cooldown.useCooldownModRate and cooldown.modRate or nil);\n'),
+    ],
+    # RegionPrototype.lua: the anchors the options offer for an aura walk all its sub-elements and index their options
+    # without a check, so a sub-element of a type this addon does not have (or with no type) broke the Display tab with
+    # a Lua error. The import drops such sub-elements of foreign data now (ForeverImport.lua); this keeps any that are
+    # already saved from breaking the options. Such a sub-element simply offers no anchors.
+    "M33kAuras/RegionTypes/RegionPrototype.lua": [
+        ('      subElementTypeCounter[subRegion.type] = (subElementTypeCounter[subRegion.type] or 0) + 1\n      local getAnchors = Private.subRegionOptions[subRegion.type].getAnchors\n      if getAnchors then\n',
+         '      -- Forever: a sub-element of a type this addon does not have, or one with no type, has no options (and no\n      -- anchors): skipped. Only types with anchors are counted, which names them exactly as before.\n      local subRegionOptions = subRegion.type ~= nil and Private.subRegionOptions[subRegion.type] or nil\n      local getAnchors = subRegionOptions and subRegionOptions.getAnchors\n      if getAnchors then\n        subElementTypeCounter[subRegion.type] = (subElementTypeCounter[subRegion.type] or 0) + 1\n'),
     ],
     "M33kAuras/M33kAuras.lua": [
         ("  local currentErrorHandlerContext\n  local function waErrorHandler(errorMessage)\n",
@@ -590,12 +604,14 @@ CHECKS = {
         "Private.ExecEnv.GetWeaponEnchantInfo = function()"],
     "M33kAuras/AuraEnvironment.lua": ["compat.GetSpellInfo = function(spell)",
         "if fn and _G[name] == nil and overridden[name] == nil then overridden[name] = fn end",
-        'overridden["M33k" .. "Auras"] = overridden["M33k" .. "Auras"] or FakeM33kAuras'],
+        'overridden["M33k" .. "Auras"] = overridden["M33k" .. "Auras"] or FakeM33kAuras',
+        'overridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras'],
     "M33kAuras/GenericTrigger.lua": ["local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown)",
         "= Private.ExecEnv.GetWeaponEnchantInfo();",
         "if maxRank and C_Spell.IsCurrentSpell(maxRank) then",
         'if M33kAuras.IsRetail() or M33kAuras.IsForever() then\n        tenchFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")',
         "      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n\n      if (charges == nil) then"],
+    "M33kAuras/RegionTypes/RegionPrototype.lua": ["local getAnchors = subRegionOptions and subRegionOptions.getAnchors"],
     "M33kAuras/RegionTypes/Icon.lua": ["local function ForeverSetCooldown(cooldown, expirationTime, duration, modRate)",
         '      ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                         cooldown.useCooldownModRate and cooldown.modRate or nil)\n',
         '        ForeverSetCooldown(cooldown, self.expirationTime, self.duration,\n                           cooldown.useCooldownModRate and self.modRate or nil)\n',
