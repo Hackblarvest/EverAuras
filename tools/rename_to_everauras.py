@@ -10,7 +10,9 @@ Every identifier upstream uses is prefixed "M33kAuras", so one ordered replaceme
 covers folders, TOC names, globals (M33kAurasSaved -> EverAurasSaved), AceGUI
 widget names and user-visible strings in one pass.
 
-Usage: python rename_to_everauras.py <build dir>
+Usage: python rename_to_everauras.py <build dir> [<upstream commit> [<version>]]
+The version comes from rebuild_everauras.sh, the only place it stands: the options do not open when the number in
+the TOC is not the one in the code. Without one, a TOC keeps the number the build wrote over upstream's token.
 """
 import os
 import re
@@ -21,7 +23,6 @@ AUTHOR = "Hackblarvest"
 # Our project ids on the addon sites, so their apps (Wago app, CurseForge app, WowUp) match an install
 # to EverAuras. Main TOC only.
 SITE_IDS = "## X-Wago-ID: qGYBgENg\n## X-Curse-Project-ID: 1710578"
-VERSION = "1.2.1"
 
 # Links. The footer buttons and the TOC website point at OUR project; anything else that
 # mentions upstream (Discord invite, CurseForge page, GitHub credits) must keep pointing
@@ -70,11 +71,12 @@ def rewrite(text):
     return text
 
 
-def stamp_toc(text, upstream, main=False):
+def stamp_toc(text, upstream, version=None, main=False):
     """Give each TOC our identity. Title/Author/Version (and on the main TOC our site ids) only; everything
     else is upstream's."""
     text = re.sub(r"^## Author:.*$", f"## Author: {AUTHOR}", text, flags=re.M)
-    text = re.sub(r"^## Version:.*$", f"## Version: {VERSION}+{upstream}", text, flags=re.M)
+    if version:
+        text = re.sub(r"^## Version:.*$", f"## Version: {version}+{upstream}", text, flags=re.M)
     if main and "## X-Wago-ID:" not in text:
         text = re.sub(r"^(## Version:.*)$", lambda m: m.group(1) + "\n" + SITE_IDS, text, count=1, flags=re.M)
     if "## X-Upstream:" not in text:
@@ -85,7 +87,7 @@ def stamp_toc(text, upstream, main=False):
     return text
 
 
-def main(root, upstream="unknown"):
+def main(root, upstream="unknown", version=None):
     if not os.path.isdir(root):
         sys.exit(f"build dir not found: {root}")
 
@@ -102,7 +104,7 @@ def main(root, upstream="unknown"):
                 continue
             n = rewrite(s)
             if f.lower().endswith(".toc"):
-                n = stamp_toc(n, upstream, main=(f == OLD + ".toc"))
+                n = stamp_toc(n, upstream, version, main=(f == OLD + ".toc"))
             if n != s:
                 open(p, "w", encoding="utf-8", errors="surrogateescape", newline="").write(n)
                 touched += 1
@@ -130,4 +132,4 @@ def main(root, upstream="unknown"):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else ".", sys.argv[2] if len(sys.argv) > 2 else "unknown")
+    main(*(sys.argv[1:4] or ["."]))

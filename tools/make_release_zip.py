@@ -9,8 +9,9 @@ setups that were never checked on Forever), the settings-migration stubs upstrea
 the folder names belong to other addons; media paths of imported auras are rewritten instead, see
 tools/forever_files/ForeverImport.lua), and the development addons in addons/ (!ForeverCompat,
 ForeverDevInfo, !ForeverSVCanary) as well as the generated !ForeverSVBridge.
+Stops when the folders hold another version than the one the archive is to be called.
 """
-import os, sys, zipfile
+import os, re, sys, zipfile
 
 FOLDERS = ["EverAuras", "EverAurasOptions", "EverAurasArchive", "EverAurasModelPaths"]
 SKIP_SUFFIX = (".bak", ".orig", ".tmp")
@@ -24,6 +25,12 @@ def main():
     missing = [f for f in FOLDERS if not os.path.isdir(os.path.join(addons, f))]
     if missing:
         print("missing folders:", ", ".join(missing)); sys.exit(1)
+    for f in FOLDERS:
+        toc = open(os.path.join(addons, f, f + ".toc"), encoding="utf-8", errors="replace").read()
+        built = re.search(r"^## Version: *([^\s+]*)", toc, re.M)
+        if not built or built.group(1) != version:
+            print(f"{f} is version {built and built.group(1)}, not {version}: raise VERSION in tools/rebuild_everauras.sh and build again")
+            sys.exit(1)
     n = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for folder in FOLDERS:

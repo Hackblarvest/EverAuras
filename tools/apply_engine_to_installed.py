@@ -2,15 +2,20 @@
 without a full rebuild. Idempotent. Mirrors install_engine_aura() in forever_patches.py exactly,
 via the shared hunks in engine_hunks.py, but with EverAuras names.
 
+Only for a copy of the version these tools belong to. Everything is checked first (every hunk finds its place or is
+there already, every marker, the syntax) and written only when all of it is right: a copy of another version, where the
+hunks do not fit, stays as it was instead of ending as a mix of two.
+
 Usage: python apply_engine_to_installed.py
+       EVERAURAS_ADDONS=<path to Interface/AddOns>   overrides the install location, as for rebuild_everauras.sh
 """
-import io, os, shutil, sys
+import io, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from engine_hunks import BUFFTRIGGER2_HUNKS, PROTOTYPES_HUNKS, OPTIONS_HUNKS, CORE_HUNKS, TOC_HUNKS, NEW_FILES, CHECKS, rename
 
-ADDONS = r"D:\World of Warcraft\World of Warcraft\_classic_beta_\Interface\AddOns"
+ADDONS = os.environ.get("EVERAURAS_ADDONS") or r"D:\World of Warcraft\World of Warcraft\_classic_beta_\Interface\AddOns"
 FILES_SRC = os.path.join(HERE, "forever_files")
 
 
@@ -22,8 +27,23 @@ def write(p, s):
     io.open(p, "w", encoding="utf-8", errors="surrogateescape", newline="").write(s)
 
 
-def apply_hunks(path, hunks, label):
-    s = read(path)
+def installed(rel):
+    return os.path.join(ADDONS, rename(rel))
+
+
+def stop(why):
+    print("  !! " + why)
+    sys.exit("Nothing was changed. These tools fit only an installed copy of their own version: "
+             "build and install this one with tools/rebuild_everauras.sh.")
+
+
+def read_installed(rel):
+    if not os.path.exists(installed(rel)):
+        stop(f"{rename(rel)} is not there in {ADDONS}")
+    return read(installed(rel))
+
+
+def apply_hunks(s, hunks, label):
     applied = skipped = 0
     for old, new in hunks:
         old, new = rename(old), rename(new)
@@ -32,55 +52,42 @@ def apply_hunks(path, hunks, label):
             continue
         n = s.count(old)
         if n != 1:
-            print(f"  !! {label}: anchor count {n} (expected 1): {old.strip()[:70]!r}")
-            sys.exit(1)
+            stop(f"{label}: anchor count {n} (expected 1): {old.strip()[:70]!r}")
         s = s.replace(old, new, 1)
         applied += 1
-    write(path, s)
-    print(f"  {label}: {applied} applied, {skipped} already present")
+    print(f"  {label}: {applied} to apply, {skipped} already present")
+    return s
 
 
 def main():
-    for src_name, rel in NEW_FILES:
-        src = os.path.join(FILES_SRC, src_name)
-        dst = os.path.join(ADDONS, rename(rel))
-        shutil.copyfile(src, dst)
-        print(f"  copied {src_name} -> {dst}")
-
-    apply_hunks(os.path.join(ADDONS, rename("M33kAuras/BuffTrigger2.lua")), BUFFTRIGGER2_HUNKS, "BuffTrigger2.lua")
-    apply_hunks(os.path.join(ADDONS, rename("M33kAuras/Prototypes.lua")), PROTOTYPES_HUNKS, "Prototypes.lua")
-    for rel, hunks in OPTIONS_HUNKS.items():
-        apply_hunks(os.path.join(ADDONS, rename(rel)), hunks, rename(rel))
-    for rel, hunks in CORE_HUNKS.items():
-        apply_hunks(os.path.join(ADDONS, rename(rel)), hunks, rename(rel))
-    for rel, old, new in TOC_HUNKS:
-        apply_hunks(os.path.join(ADDONS, rename(rel)), [(old, new)], rename(rel))
+    texts = {rel: rename(read(os.path.join(FILES_SRC, src_name))) for src_name, rel in NEW_FILES}   # each file as it is to be
+    for rel, hunks in [("M33kAuras/BuffTrigger2.lua", BUFFTRIGGER2_HUNKS), ("M33kAuras/Prototypes.lua", PROTOTYPES_HUNKS)] \
+            + list(OPTIONS_HUNKS.items()) + list(CORE_HUNKS.items()) + [(rel, [(old, to)]) for rel, old, to in TOC_HUNKS]:
+        texts[rel] = apply_hunks(texts[rel] if rel in texts else read_installed(rel), hunks, rename(rel))
 
     for rel, markers in CHECKS.items():
-        s = read(os.path.join(ADDONS, rename(rel)))
+        s = texts[rel] if rel in texts else read_installed(rel)
         for m in markers:
             if rename(m) not in s:
-                print("  !! marker missing in", rename(rel), ":", m.strip())
-                sys.exit(1)
+                stop(f"marker missing in {rename(rel)}: {m.strip()}")
 
-    # syntax check every Lua file we touched or added
+    # syntax check of every Lua file the hunks touch or add, so a newly patched file is never left out
     try:
         from luaparser import ast
     except ImportError:
+        ast = None
         print("  (luaparser not available - syntax not verified)")
-        return
-    # every Lua file the hunks touch or add, so a newly patched file is never left out
-    lua_files = ["M33kAuras/BuffTrigger2.lua", "M33kAuras/Prototypes.lua"] + list(OPTIONS_HUNKS) + list(CORE_HUNKS) \
-        + [rel for _, rel in NEW_FILES]
-    for rel in sorted({r for r in lua_files if r.endswith(".lua")}):
-        p = os.path.join(ADDONS, rename(rel))
+    for rel in sorted(r for r in texts if ast and r.endswith(".lua")):
         try:
-            ast.parse(io.open(p, encoding="utf-8", errors="replace").read())
+            ast.parse(texts[rel].encode("utf-8", "surrogateescape").decode("utf-8", "replace"))
             print(f"  syntax OK: {rename(rel)}")
         except Exception as e:
             print(f"  !! SYNTAX ERROR in {rename(rel)}: {e}")
-            sys.exit(1)
-    print("engine-aura applied to installed copy")
+            sys.exit("Nothing was changed.")
+
+    for rel, text in texts.items():
+        write(installed(rel), text)
+    print(f"engine-aura applied to installed copy: {len(texts)} files in {ADDONS}")
 
 
 if __name__ == "__main__":

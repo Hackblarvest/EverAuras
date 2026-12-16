@@ -10,8 +10,10 @@
 #
 # Upstream: m33shoq/M33kAuras, itself a fork of WeakAuras/WeakAuras2 (GPL-2.0).
 # Our changes live in this repository, never in the vendored source, so upstream fixes can
-# be pulled at any time by simply re-running this script. Every anchored patch hard-fails
-# the build if upstream moved underneath it.
+# be pulled at any time: name a newer commit (below) and run this script again. A patch that no
+# longer finds its place upstream is printed ("!! anchor not found"); the build stops before
+# installing anything when a key part of the engine is not there afterwards (CHECKS in
+# tools/engine_hunks.py).
 #
 # Usage (Git Bash):   bash tools/rebuild_everauras.sh
 #   EVERAURAS_ADDONS=<path to Interface/AddOns>   overrides the install location
@@ -26,6 +28,7 @@
 set -euo pipefail
 
 REPO="m33shoq/M33kAuras"
+# the only place in tools/ with the number: the code and every TOC of the build get it from here
 VERSION="1.2.1"
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$TOOLS/.." && pwd)"
@@ -94,7 +97,7 @@ echo "== Forever fixes (IsRetail routing, spec IDs, secrets, engine-driven auras
 python "$TOOLS/forever_patches.py" release
 
 echo "== rebrand to EverAuras"
-python "$TOOLS/rename_to_everauras.py" release "$upstream"
+python "$TOOLS/rename_to_everauras.py" release "$upstream" "$VERSION"
 
 echo "== drop the settings-migration stubs (nothing to migrate from on Forever; the names belong to other addons)"
 rm -rf release/M33Auras release/WeakAuras

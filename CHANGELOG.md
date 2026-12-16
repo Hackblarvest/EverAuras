@@ -10,22 +10,25 @@
 - **`/ea blind` lists your displays that are blind in combat, and why**, also during a fight. `/ea blind all` takes in
   the ones not loaded now, `/ea blind <part of a name>` a display or a group; click a name to open it in the options.
   After an import, one line in chat says how many of the new displays are blind, and `/ea check` counts them too.
-- **In the options' list, displays that are blind in combat have a yellow triangle** instead of the blue i, as long as
-  this character can use them. A group's row shows both marks, says how many of its displays each is about and names the
-  first ones; a click on a mark opens the display on its *Display* tab. Picking a very large group is faster, too.
-- **Icons that grey out while their spell is on cooldown now do so in combat too.** The game keeps the time left
-  secret there, and a condition on *On Cooldown* went by the time, so it never matched in a fight and such an icon
-  kept its colour. Now it goes by whether the spell is ready, which the game does tell. A spell with charges counts as
-  ready in a fight while it has one left. *Charges* of a spell without charges is right there too, icons stay grey as
-  a fight starts, no *Show: On Cooldown* icon flashes up then, and cooldown icons of spells you do not know stay
-  hidden.
+- **In the options' list, displays that are blind in combat have a yellow triangle**, where they had the blue i or no
+  mark at all, as long as this character can use them. A click on it opens the display on its *Display* tab. On a
+  group's row, each mark says how many of the group's displays it is about and names the first ones. Picking a very
+  large group is faster, too.
+- **Icons that grey out while their spell is on cooldown now do so in combat too**, and get their colour back as the
+  cooldown ends. The game keeps the time left secret there, and a condition on *On Cooldown* went by the time, so it
+  never matched in a fight and such an icon kept its colour. Now it goes by whether the spell is ready, which the game
+  does tell (a spell with charges counts as ready there while it has one left). *Show: Not on Cooldown*, *Spell Usable*
+  and *Cooldown Ready Event* also notice the end of a cooldown there, even while you do nothing. The *Charges* filter
+  on a spell without charges is right in a fight, cooldown icons of spells you do not know stay hidden, and no *Show:
+  On Cooldown* icon flashes up for a ready spell as the fight starts.
 - **The *Global Cooldown* trigger works in combat**, with its name, icon and swipe, and so does *Show Global Cooldown*
   on the cooldown of a spell.
 - **Dungeons and raids: no more Lua errors from names, *Unit is Unit* and who is away, and displays follow a new
   target at once.** The game keeps the names and classes of creatures secret there, who a unit such as `targettarget`
   is, and in boss fights who is away. Triggers that check one of these stopped with Lua errors; now such a check just
   does not match. And a display on your target, your focus or a nameplate did not always notice that it was another
-  creature; now it does.
+  creature, or that the nameplate was gone; now it does. A mark on the nameplate of your target (*Unit is Unit*:
+  *Target*) works there too: it comes with your target and goes when you clear it.
 - More Lua errors from secret values are gone, also outside dungeons: from a *Power* trigger on a mob or a group
   member, the *Time in GCDs* format, names in class colour, class filters on nameplates, filters on DBM timers, and
   animations and sub-elements that follow health or power.
@@ -33,9 +36,9 @@
   aura comes or goes, so a chat message, text-to-speech or a glow on another frame ran when WeakAuras showed the
   display: as you logged in, as you took a target, as a fight started, whether the aura was there or not. They are not
   run there any more, and the *Actions* tab says what works instead: a sound file, which the game plays as the aura is
-  gained or lost, also in combat. To keep a message at the start of a fight, set it in a condition (*In Combat*, *Chat
-  Message*). Custom code, conditions and *Show On: Always* icons work as before. The sound and speech icons in the
-  options' list no longer promise what is not played.
+  gained or lost, also in combat. For a message at the start of a fight, use a condition (*In Combat*, *Chat Message*).
+  Custom code, conditions and *Show On: Always* icons work as before. The sound and speech icons in the options' list
+  no longer promise what is not played.
 - **Sub-texts with the stacks and other words, such as `x%s` or `%s stacks`, are drawn by the game, in combat too.**
   Until now only their words showed, also without the aura. A text that is just `%s` now shows 1 at one stack, as in
   WeakAuras (auras that do not stack show nothing), a text such as `Stacks: %s` leaves the number out at 0, and a
@@ -51,16 +54,18 @@
 - **On *Auto-Clone* displays, the time, the stacks and the name stand at each member's place**, in a row and on unit
   frames (not on Progress Bars yet).
 - **Dynamic Groups close more gaps.** A *Limit* that the group's children cannot reach no longer keeps it open, nor
-  does a child that is not loaded yet or a group first shown during a fight. One sorted by the time left no longer
-  shows displays that are not loaded, and a display you resize while it is hidden keeps its place and its texts.
+  does a child that is not loaded yet or a group first shown during a fight. As in every group that closes up, texts
+  only WeakAuras can draw (a custom text, for example) are hidden there now, and the Display tab names them. A group
+  sorted by the time left no longer shows displays that are not loaded, and a display you resize while it is hidden
+  keeps its place and its texts.
 - *Interruptible* on a *Cast* trigger: *Not Interruptible* let every cast of other units through, as the game does not
   tell addons which ones can be interrupted. Now neither setting matches such a cast; untick it to see them all.
 - A display on one group member (party1, raid3) goes as that member leaves the group, also in a fight.
 - `%n` no longer shows the display's own name where the trigger names no spell (*Debuff Type*, for example).
-- A trigger of a kind EverAuras does not have, such as an imported *Range Check*, is named on the Display tab, and the
-  chat line after an import says what becomes of it.
+- A trigger of a kind EverAuras does not have, such as an imported *Range Check*, is named on the Display tab, with what
+  to do about it.
 - Progress Textures with *Set Minimum Progress* or *Set Maximum Progress* ticked but left empty are drawn by the game,
-  and so are conditions on the stacks or the time left that were once set to *All of* or *Any of*.
+  and so are conditions on the stacks or the time left that had been set to *All of* or *Any of* before.
 - The chat notice on *Aura(s) Missing* displays that hide in a fight comes once per session, not once for each
   display.
 - The README has two new lists: what can be shown but not checked, and which displays the game cannot draw.

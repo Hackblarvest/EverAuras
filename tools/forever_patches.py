@@ -260,8 +260,8 @@ patch_missing_is_unknowable(root)
 #     Proven in game 2026-09-18: a tainted addon may configure an engine-drawn aura button that keeps
 #     rendering (icon, swipe, duration, count) while auras are secret in combat, and can never read it
 #     back. The hunks live in engine_hunks.py (shared with apply_engine_to_installed.py).
-#     HARD-FAILS on a missing anchor or file: patch() only prints, and a build without the TOC line
-#     would install a silently inert feature.
+#     Stops the build on a missing file or a missing marker (CHECKS): patch() only prints an anchor it
+#     does not find, and a build without the TOC line would install a silently inert feature.
 import shutil
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from engine_hunks import BUFFTRIGGER2_HUNKS, PROTOTYPES_HUNKS, OPTIONS_HUNKS, CORE_HUNKS, TOC_HUNKS, NEW_FILES, CHECKS

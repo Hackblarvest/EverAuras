@@ -10,9 +10,12 @@ small WoW stubs and Engine.Classify runs on every display, so this tool can neve
 addon's rules. Each display lands in one bucket:
   ENGINE  the engine draws its Aura trigger(s) -> works in combat. Extra non-aura triggers ("gates")
           keep running in WeakAuras and must be readable in combat themselves.
-  PLAIN   no Aura trigger (cooldowns, usable, resources, casts ...) -> readable in combat
+  PLAIN   no Aura trigger (cooldowns, usable, resources, casts ...): the engine has nothing to draw. Whether
+          WeakAuras can read what it needs in combat is not looked at here; /ea blind and the Display tab
+          say it (Engine.Verdict, which needs the trigger options of the running addon)
   CUSTOM  has a custom-code trigger and is not engine-driven -> depends on what the code reads
-  BLIND   has an Aura trigger the engine cannot take over -> hidden in combat on Forever
+  BLIND   has an Aura trigger the engine does not draw -> WeakAuras cannot see its aura in combat. (The few
+          displays that need no engine, such as a Texture on Show On: Always, land here too; the reason says it.)
 Spell NAMES are assumed to resolve and to have been seen as real auras (true for your own class's
 spells once you have used them); names of other classes' spells do not resolve in game.
 """
