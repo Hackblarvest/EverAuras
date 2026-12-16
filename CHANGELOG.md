@@ -10,6 +10,9 @@
 - **`/ea blind` lists your displays that are blind in combat, and why**, also during a fight. `/ea blind all` takes in
   the ones not loaded now, `/ea blind <part of a name>` a display or a group; click a name to open it in the options.
   After an import, one line in chat says how many of the new displays are blind, and `/ea check` counts them too.
+- **In the options' list, displays that are blind in combat have a yellow triangle** instead of the blue i, as long as
+  this character can use them. A group's row shows both marks, says how many of its displays each is about and names the
+  first ones; a click on a mark opens the display on its *Display* tab. Picking a very large group is faster, too.
 - **Icons that grey out while their spell is on cooldown now do so in combat too.** The game keeps the time left
   secret there, and a condition on *On Cooldown* went by the time, so it never matched in a fight and such an icon
   kept its colour. Now it goes by whether the spell is ready, which the game does tell. A spell with charges counts as
@@ -52,6 +55,8 @@
   shows displays that are not loaded, and a display you resize while it is hidden keeps its place and its texts.
 - *Interruptible* on a *Cast* trigger: *Not Interruptible* let every cast of other units through, as the game does not
   tell addons which ones can be interrupted. Now neither setting matches such a cast; untick it to see them all.
+- *Aggro* and *Status* on a *Threat Situation* trigger no longer depend on the amount of your threat, which the game can
+  keep secret on bosses.
 - A display on one group member (party1, raid3) goes as that member leaves the group, also in a fight.
 - `%n` no longer shows the display's own name where the trigger names no spell (*Debuff Type*, for example).
 - A trigger of a kind EverAuras does not have, such as an imported *Range Check*, is named on the Display tab, and the

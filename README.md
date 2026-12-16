@@ -75,7 +75,7 @@ auras*, *cooldowns* or *casts* in the trigger options lists them.
 | **Your spells' cooldowns**, in combat: the time left, the charges, the count | Swipe, countdown and count are shown, and *On Cooldown* and *Is Ready* can be checked; a spell with charges counts as ready there while it has one left. *Remaining Time*, *Spell Count* and the *Charges* of a spell that has them cannot be checked. |
 | **Totems**, in combat: which one it is, the time left | Pick the totem by *Totem Number* (one for each element): that can still show it, with its icon and time. A trigger by name, icon, spell ID or *Remaining Time* does not show there. |
 | **Your stats**, in combat | Some, such as *Stamina* or *Armor*, can still be shown; those WeakAuras has to calculate (attack power, crit, hit, haste ...) stay empty. Filters and conditions on your stats do not match. |
-| **Your threat** on a boss | The game can keep it secret; a filter on it then does not match. *Threat Situation* on *At Least One Enemy* still tells whether you have aggro. |
+| **The amount of your threat** on a boss | The game can keep it secret; a filter on *Threat Percent*, *Raw Threat Percent* or *Threat Value* then does not match. *Aggro* and *Status* still tell whether you have aggro. |
 | **Names, NPC IDs and classes** of creatures, in dungeons and raids, in combat or out | A filter on one does not match there; in the open world it works. Hostility, level and classification can be checked everywhere. |
 | **Whom another unit targets**, in dungeons and raids | *Unit is Unit* on a unit such as `targettarget`, and a filter on the target of a caster, do not match there. |
 | **Who is away**, in boss fights | *Afk* and *Do Not Disturb* of *Unit Characteristics*, and *Is Away from Keyboard* of *Conditions*, match neither yes nor no there. |
@@ -116,8 +116,8 @@ then names the aura and the code.
    before a raid: those loaded or on standby on this character, with `/ea blind all` every one that can load, with
    `/ea blind <part of a name>` a display or a group. It also names the ones that are blind in part, the ones that
    wait for a spell EverAuras has not seen yet, and the ones that run custom code, which it cannot judge. It answers
-   during a fight too. Click a name to open it in the options. After an import, a line in chat says how many of the
-   new displays are blind, if any.
+   during a fight too. Click a name to open it in the options, where such displays have a yellow triangle in the list.
+   After an import, a line in chat says how many of the new displays are blind, if any.
 
 Nothing else is needed on build 1.60.1.70009 or newer. Earlier beta builds wrote SavedVariables on
 logout but never read them back; `tools/sv_bridge.py` (with `start_sv_bridge.cmd`) worked around that
