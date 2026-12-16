@@ -435,7 +435,7 @@ local BEHAVIOUR = {
     E.PairStackFormatter(" (", ")")
     local verdict = E.pairRuleOK and E.pairRuleOK[" (\1)"]
     if verdict == true then return OK end
-    if verdict == false then return CHANGED .. ": 0 stacks would read '0' in '%p (%s)' texts" end
+    if verdict == false then return CHANGED .. ": 0 stacks would read '0' in texts with the stacks and other words" end
     return MISSING
   end,
 }

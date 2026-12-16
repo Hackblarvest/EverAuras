@@ -1485,7 +1485,8 @@ do
   -- button's texts side by side. tp.durParts: the duration text's parts (the time and the words on its side,
   -- a format string as for "dur"); tp.cParts: the stack count's (the rest). The words BETWEEN the two go
   -- with the stacks: the game writes the count for every aura it shows, but switches the duration text off
-  -- for an aura without a duration. tp.order: "dc" time first, "cd" stacks first.
+  -- for an aura without a duration. tp.order: "dc" time first, "cd" stacks first. Side by side they are one
+  -- line: a line break becomes a space (tp.oneLine, named on the tab).
   local function PairPlan(tp)
     local parts = tp.parts
     local si, d1, d2
@@ -1497,8 +1498,9 @@ do
       return nil, T("the time is on both sides of the stacks; the engine draws time and stacks as two texts side by side")
     end
     for _, part in ipairs(parts) do
-      if part.lit and (part.lit:find("\n", 1, true) or part.lit:find("|n", 1, true)) then
-        return nil, T("a text with both the time and the stacks has a line break; the engine draws them as two texts side by side, on one line")
+      local lit = part.lit and part.lit:gsub("||", "\2"):gsub("|n", "\n")      -- "||" is a typed |, not the start of a |n
+      if lit and lit:find("\n", 1, true) then
+        part.lit, tp.oneLine = lit:gsub("%s*\n%s*", " "):gsub("\2", "||"), true
       end
     end
     local timeFirst = d2 < si
@@ -1522,9 +1524,10 @@ do
   --   kind "count": text with one %s: the engine's stack count, through a rule formatter ("Stacks: %d")
   --   kind "name" : exactly %n: the engine's spell name (any aura the display matches)
   --   kind "pair" : one %s and the time on one side of it (PairPlan): the duration text and the stack count
-  -- tp.pure: the text is that one placeholder alone.
+  -- tp.pure: the text is that one placeholder alone. A typed "\n" is a line break, as WA reads it, before the
+  -- placeholders fill in (ReplacePlaceHolders); the game's time and count formats take one.
   function TextPlan(data, text)
-    local parts = ParseText(tostring(text or data.displayText or ""))
+    local parts = ParseText((tostring(text or data.displayText or ""):gsub("\\n", "\n")))
     local single, auraIdx = SingleSpell(data)
     -- the Aura trigger whose aura is drawn: the first that is not shown on Missing (a refresh icon's
     -- Found trigger), else the first one; with 'All Triggers' SingleSpell's (Engine.DrawnTrigger)
@@ -1553,7 +1556,7 @@ do
         else
           return nil, T("the text uses %%%s, which the engine cannot draw (it draws %%p, %%t, %%s, %%n and %%i)"):format(sym)
         end
-      elseif part.lit:find("%S") then
+      elseif part.lit:find("%S") or part.lit:find("\n", 1, true) then   -- an empty line moves the text, as in WA
         lits = true
       end
     end
@@ -1581,6 +1584,29 @@ do
       end
     end
     return tp
+  end
+
+  -- Whether all of a text's time and stacks (%p, %t, %s) read an Aura trigger the game draws: nothing for WA's own text
+  -- then, as that trigger's state is the engine's constant one. Not one that reads another trigger, by its number or by
+  -- 'Dynamic Information' (without a number): that trigger's values WA does have. Nil when the text has none.
+  -- other: its other values instead (%unitCount, %casterName ...), which that state leaves empty or never changes; the
+  -- unit itself is right there, and a custom text (%c) is its function's.
+  function Engine.ReadsAuraOnly(data, plan, text, other)
+    local aura = plan and plan.auraTriggers or {}
+    local trs = type(data.triggers) == "table" and data.triggers or {}
+    local di = trs[trs.activeTriggerMode or 0] and trs.activeTriggerMode or 1
+    local any
+    for _, part in ipairs(ParseText(tostring(text or ""))) do
+      local n, key = (part.sym or ""):match("^(%d+)%.(.+)$")
+      key = key or part.sym
+      if other and key and key:find("^c%d*$") then return false end
+      local timed = key == "p" or key == "t" or key == "s"
+      if key and (timed and not other or other and not timed and key ~= "n" and key ~= "i" and key ~= "unit") then
+        if not aura[tonumber(n) or di] then return false end
+        any = true
+      end
+    end
+    return any
   end
 
   -- The placeholders a text reads, as a set ("%1.p" counts as "p"), whatever TextPlan makes of it.
@@ -4372,47 +4398,54 @@ function Engine.DurSubPlan(data, txt)
 end
 
 -- Which sub-texts take the button's duration text and stack count, first come, first served (each button
--- has one of each), by index in data.subRegions: "p" / "s" a lone %p / %s, "pair" time and stacks in one
--- text (plans[i]: its TextPlan), "time" / "stacks" a text whose time / stacks an earlier text already took
--- (hidden, not left reading nothing); nil: anything else. The one walk of MirrorTexts, Engine.SubTextNotes
--- and Engine.UsesDurationText.
+-- has one of each), by index in data.subRegions: "p" / "s" the time / the stacks, alone or with words around
+-- them ("Left: %p", "x%s": plans[i], their TextPlan), "pair" time and stacks in one text (plans[i] too),
+-- "time" / "stacks" a text whose time / stacks another text already took (hidden, not left reading its words
+-- alone; by.time / by.stacks, the third value: that other text); nil: anything else. The one walk of
+-- MirrorTexts, Engine.SubTextNotes and Engine.UsesDurationText.
 function Engine.SubTextRoles(data)
-  local roles, plans, haveP, haveS = {}, {}, nil, nil
+  local roles, plans, by, haveP, haveS = {}, {}, {}, nil, nil
   local durTexts = {}       -- the time alone in another form: only when no bare %p or pair takes the time
-  local countTexts = {}     -- the stacks alone with the trigger's number ("%1.s"): likewise
+  local countTexts = {}     -- the stacks in another form: the trigger's number ("%1.s"), words around them ("x%s"): likewise
   for i, sub in ipairs(data.subRegions or {}) do
     if sub.type == "subtext" and sub.text_visible ~= false then
       local txt = Trim(sub.text_text)
       if txt == "%p" then
-        if not haveP then roles[i], haveP = "p", "lone" elseif haveP == "pair" then roles[i] = "time" end
+        if not haveP then roles[i], haveP, by.time = "p", "lone", i else roles[i] = "time" end
       elseif txt == "%s" then
-        if not haveS then roles[i], haveS = "s", "lone" elseif haveS == "pair" then roles[i] = "stacks" end
+        if not haveS then roles[i], haveS, by.stacks = "s", "lone", i else roles[i] = "stacks" end
       else
         local tp = Engine.PairSubPlan(data, txt)
         local dtp = not tp and Engine.DurSubPlan(data, txt)
         if tp and not (haveP or haveS) then
-          roles[i], plans[i], haveP, haveS = "pair", tp, "pair", "pair"
+          roles[i], plans[i], haveP, haveS, by.time, by.stacks = "pair", tp, "pair", "pair", i, i
         elseif tp then
           roles[i] = haveP and "time" or "stacks"
         elseif dtp then
           durTexts[#durTexts + 1] = { i = i, tp = dtp }
         else
           local ctp = TextPlan(data, txt)
-          if ctp and ctp.kind == "count" and ctp.pure then countTexts[#countTexts + 1] = i end
+          if ctp and ctp.kind == "count" then countTexts[#countTexts + 1] = { i = i, tp = ctp } end
         end
       end
     end
   end
-  -- like a bare %p, on the duration text (plans[i]: how it reads), when nothing else took it; after a pair
-  -- it is hidden like a later %p
+  -- like a bare %p, on the duration text (plans[i]: how it reads), when nothing else took it; else hidden like a later %p
   for k, d in ipairs(durTexts) do
-    if not haveP and k == 1 then roles[d.i], plans[d.i] = "p", d.tp
-    elseif haveP == "pair" then roles[d.i] = "time" end
+    if not haveP and k == 1 then roles[d.i], plans[d.i], by.time = "p", d.tp, d.i else roles[d.i] = "time" end
   end
-  for k, i in ipairs(countTexts) do
-    if not haveS and k == 1 then roles[i] = "s" elseif haveS == "pair" then roles[i] = "stacks" end
+  for k, c in ipairs(countTexts) do
+    if not haveS and k == 1 then roles[c.i], plans[c.i], by.stacks = "s", c.tp, c.i else roles[c.i] = "stacks" end
   end
-  return roles, plans
+  return roles, plans, by
+end
+
+-- A text with the aura's time or stacks that is off, and that a condition WA applies itself can switch on: WA's own would
+-- show its words only, so it stays hidden (Engine.KeepHidden). Not on Show On: Always, where WA's texts are its own.
+function Engine.WordsOnly(data, i, sub)
+  if sub.type ~= "subtext" or sub.text_visible ~= false or not Engine.SubPropOn(data, i, "text_visible") then return false end
+  local plan = data.uid and decided[data.uid] or nil
+  return plan and plan.mode ~= "always" and Engine.ReadsAuraOnly(data, plan, sub.text_text) or false
 end
 
 -- region.subRegions is built from data.subRegions skipping unknown types (RegionPrototype), so walk
@@ -4427,6 +4460,8 @@ end
 -- A text with time and stacks takes both the duration text and the stack count (each button has one of
 -- each), so first come, first served (Engine.SubTextRoles): a later text that needs one of them is hidden
 -- and named on the status line (Engine.SubTextNotes). plan: the display's, for %i / %n in such a text.
+-- Stacks with words ("x%s") are bound to the stack count with those words (Engine.BindLoneCount); one a sorted
+-- row's frame cannot word (Engine.WordsOff) is not drawn, and one the game refuses is left to WA.
 -- plan.twinNoP: a sorted row's frame whose duration text is the time gate leaves a lone %p to the row's
 -- text twin; plan.twinOnlyP: a twin's frame (no count, no name) draws only that %p (Dyn.SortedLooks).
 local function MirrorTexts(att, region, data, useShadows, plan)
@@ -4453,8 +4488,11 @@ local function MirrorTexts(att, region, data, useShadows, plan)
           loneP = { sub = sub, tp = plans[i], spec = plan and plan.durColor and plan.durColor.sub == i and plan.durColor or nil }
         end
       elseif role == "s" then
-        haveS = true
-        if useShadows then StyleShadowText(region, s.count, sub, true, att); s.count:SetAlpha(1) end
+        if useShadows and not Engine.WordsOff(att, plans[i], sub) then
+          haveS = not att.button or Engine.BindLoneCount(att, s.count, sub, plans[i], plan)
+          if haveS then StyleShadowText(region, s.count, sub, true, att); s.count:SetAlpha(1)
+          elseif live then att.mirrored[ri] = nil end
+        end
       elseif role == "pair" then
         haveP, haveS, pair = true, true, true
         if useShadows and att.button then Engine.MirrorPair(att, region, sub, plans[i], plan) end
@@ -4463,6 +4501,8 @@ local function MirrorTexts(att, region, data, useShadows, plan)
         haveN = true
         if live then att.mirrored[ri] = Engine.SubTag(region, i) end
         StyleShadowText(region, s.name, sub, true, att); s.name:SetAlpha(1)
+      elseif live and Engine.WordsOnly(data, i, sub) then
+        att.mirrored[ri] = Engine.SubTag(region, i)
       end
     end
   end
@@ -4476,33 +4516,55 @@ local function MirrorTexts(att, region, data, useShadows, plan)
   end
 end
 
--- The status line's words on sub-texts with time and stacks in one text, on sub-texts left undrawn because
--- such a text took the duration text or the stack count (Engine.SubTextRoles), and on texts with time and
--- stacks the engine cannot draw (left to WeakAuras). plan: the display's, for the stacks' words.
+-- A note of the tabs: text, its paragraph; short, the same for a chat line (no colour codes, no "|", 250 characters);
+-- part, the player does not see something they asked for. Joined to a string it reads as its text.
+do
+  local joined = {
+    __concat = function(a, b) return tostring(a) .. tostring(b) end,
+    __tostring = function(note) return note.text end,
+  }
+  function Engine.TextNote(text, short, part)
+    if #short > 250 then short = (short:sub(1, 246):match("^(.*)%s") or "") .. " ..." end
+    return setmetatable({ text = text, short = short, part = part }, joined)
+  end
+end
+
+-- a sub-text as typed, for the notes: not read as a colour or a line break
+function Engine.TextShown(sub) return (Trim(sub and sub.text_text):gsub("|", "||")) end
+
+-- a text that is not drawn, as another one (won) already shows the aura's time ("time") or stacks ("stacks")
+function Engine.TakenNote(sub, won, what)
+  return Engine.TextNote(
+    T("|cffff9933Note:|r the text '%s' is not drawn: the text '%s' already shows the aura's %s, and EverAuras draws one time text and one stack text per display. Hide one of the two, or show it in a second display.")
+      :format(Engine.TextShown(sub), Engine.TextShown(won), what == "time" and T("time") or T("stacks")),
+    what == "time" and T("a second text with the aura's time is not drawn (one per display)")
+      or T("a second text with the aura's stacks is not drawn (one per display)"), true)
+end
+
+-- The tabs' words on the sub-texts of the live aura: time and stacks in one text, stacks with words the game writes by one
+-- rule, and the texts left undrawn because another one took the duration text or the stack count (Engine.SubTextRoles).
+-- plan: the display's or its part with the live aura (plan.parts.found), for the stacks' words; nothing for a display
+-- without one. Every other word on the texts: Engine.PlainNotes.
 function Engine.SubTextNotes(data, plan)
   local out = {}
-  local roles, plans = Engine.SubTextRoles(data)
+  if plan and plan.parts then plan = plan.parts.found end
+  if not plan or plan.mode == "missing" then return out end
+  local roles, plans, by = Engine.SubTextRoles(data)
   for i, sub in ipairs(data.subRegions or {}) do
-    local role = roles[i]
-    local txt = sub.type == "subtext" and sub.text_visible ~= false and Trim(sub.text_text)
-    local shown = txt and txt:gsub("|", "||")   -- the text as typed, not read as a colour or a line break
+    local role, tp = roles[i], plans[i]
     if role == "pair" then
       local side = ResolveSelfPoint(sub, data.regionType):upper()
       local centred = not (side:find("LEFT", 1, true) or side:find("RIGHT", 1, true))
-      out[#out + 1] = T("|cff33ff99Time and stacks:|r the text '%s' is drawn as two texts of the game side by side, the second hung on the end of the first%s (%s).")
-        :format(shown, centred and T(", centred by an estimate of the stacks' width") or "",
-                Engine.PairRuleOK(plans[i], plan) == false and T("0 stacks read 0") or T("0 stacks leave the number out, as in WeakAuras"))
+      out[#out + 1] = T("|cff33ff99Time and stacks:|r the text '%s' is drawn as two texts of the game side by side, the second hung on the end of the first%s%s (%s).")
+        :format(Engine.TextShown(sub), centred and T(", centred by an estimate of the stacks' width") or "",
+                tp.oneLine and T(", its line break as a space") or "",
+                Engine.PairRuleOK(tp, plan) == false and T("0 stacks read 0") or T("0 stacks leave the number out, as in WeakAuras"))
+    elseif role == "s" and tp and not tp.pure and not Engine.WordsRefused(tp, plan, sub)
+           and Engine.PairRuleOK(tp, plan, sub) == false then
+      out[#out + 1] = T("|cffff9933Note:|r the text '%s' reads 0 for an aura without stacks, where WeakAuras leaves the number out.")
+        :format(Engine.TextShown(sub))
     elseif role == "time" or role == "stacks" then
-      out[#out + 1] = T("|cffff9933Note:|r the text '%s' is not drawn (hidden): an earlier text already shows the aura's %s, and each aura has one time text and one stack text.")
-        :format(shown, role == "time" and T("time") or T("stacks"))
-    elseif txt and not role then
-      local keys = Engine.TextKeys(txt)
-      if (keys.p or keys.t) and keys.s then
-        local _, why = TextPlan(data, txt)
-        if why then
-          out[#out + 1] = T("|cffff9933Note:|r the text '%s' is left to WeakAuras, which cannot read the aura in combat: %s."):format(shown, why)
-        end
-      end
+      out[#out + 1] = Engine.TakenNote(sub, data.subRegions[by[role]], role)
     end
   end
   return out
@@ -6131,9 +6193,9 @@ do
     return f
   end
 
-  -- Stacks inside other words: one rule ("Stacks: %d"). WA leaves %s empty at 0 stacks; a rule without a
-  -- number would do that too, but Blizzard formats inside its own aura update, where a bad format would
-  -- break the display in combat, so this keeps to one plain %d (0 stacks read "Stacks: 0").
+  -- Stacks inside other words by one rule ("Stacks: %d"; 0 stacks read "Stacks: 0"), where the game formats the two
+  -- rules of Engine.PairStackFormatter otherwise: Blizzard formats inside its own aura update, where a bad format
+  -- would break the display in combat, so this keeps to one plain %d.
   local stackFormatters = {}
   local function StackFormatter(prefix, suffix)
     local key = prefix .. "\1" .. suffix
@@ -6151,7 +6213,7 @@ do
     return stackFormatters[key] or nil
   end
 
-  -- The stacks of a text with time and stacks, as WA writes %s: nothing at 0 stacks (the words stay), the
+  -- The stacks of a text with other words, as WA writes %s: nothing at 0 stacks (the words stay), the
   -- number from 1 up. Two rules, the first without a number (allowed: "at most one" %d; probe /fdpair
   -- 2026-10-10 read " ()", " (1)", " (3)", also in combat). Tried once here on plain numbers, out of
   -- combat; when the game formats them otherwise, StackFormatter's one rule (0 stacks read 0).
@@ -6183,17 +6245,18 @@ do
     return StackFormatter(prefix, suffix)
   end
 
-  -- The stacks' words before and after the number in a text with time and stacks (plain data, any time).
-  function Engine.PairWords(tp, plan)
-    local whole = TextWith({ parts = tp.cParts, single = tp.single }, plan, function() return "\1" end)
+  -- The stacks' words before and after the number, in a text with time and stacks or one with the stacks and other
+  -- words (plain data, any time). sub: a sub-text's settings, for its %n format (Engine.NameFormat).
+  function Engine.PairWords(tp, plan, sub)
+    local whole = TextWith({ parts = tp.cParts or tp.parts, single = tp.single }, plan, function() return "\1" end, sub)
     local at = whole:find("\1", 1, true)
     return whole:sub(1, at - 1), whole:sub(at + 1)
   end
 
   -- Whether the stacks' two rules of that text read right: true, false (one rule: 0 stacks read 0), nil
   -- while not tried (the look is not applied yet).
-  function Engine.PairRuleOK(tp, plan)
-    local prefix, suffix = Engine.PairWords(tp, plan)
+  function Engine.PairRuleOK(tp, plan, sub)
+    local prefix, suffix = Engine.PairWords(tp, plan, sub)
     return Engine.pairRuleOK[prefix .. "\1" .. suffix]
   end
 
@@ -6241,7 +6304,8 @@ do
 
   -- A sub-text back to a lone %p / %s (or none) after time and stacks: the duration text keeps the colour
   -- the pair's curve wrote, so it gets a white one (as BuildSlot's plain binding draws it), the stack count
-  -- its plain binding. Once: att.durBind / att.countBind say what they are bound to.
+  -- its plain binding. Once: att.durBind / att.countBind say what they are bound to. The bindings of a text of
+  -- its own stay ("lone|..." Engine.BindLoneDuration's, "words|..." Engine.BindLoneCount's).
   function Engine.UnbindPair(att)
     if not (att.button and (att.durBind or att.countBind)) then return end
     local s = att.shadows
@@ -6249,9 +6313,68 @@ do
     if att.durBind and not lone then
       pcall(att.button.SetDurationText, att.button, s.duration, DurationOptions(nil, true, nil, { 1, 1, 1, 1 }))
     end
-    if att.countBind then pcall(att.button.SetApplicationCount, att.button, s.count, nil) end
+    if att.countBind and not tostring(att.countBind):find("^words|") then
+      pcall(att.button.SetApplicationCount, att.button, s.count, nil)
+      att.countBind = nil
+    end
     if not lone then att.durBind = nil end
-    att.countBind, att.pairWords = nil, nil
+    if att.pairWords then                            -- their chain is one line each (Engine.PlaceChain)
+      for _, fs in ipairs({ s.duration, s.count }) do fs:SetWordWrap(true) end
+      att.pairWords = nil
+    end
+  end
+
+  -- A lone %s shows 1 at one stack, as in WA; false: the game's plain count, which starts at 2. An aura that does not
+  -- stack counts 0, so its text stays empty either way; one with charges counts its charges.
+  Engine.ONE_STACK = true
+
+  -- The formatter of a stack count with these words around it (Engine.PairStackFormatter), without any the same two rules:
+  -- nothing at 0 stacks, the number from 1 up. Nil for the game's plain count (Engine.ONE_STACK off, or a game that reads
+  -- the two rules otherwise: one rule would write 0 on every aura that does not stack).
+  function Engine.CountFormatter(prefix, suffix)
+    if prefix .. suffix ~= "" then return Engine.PairStackFormatter(prefix, suffix) end
+    local f = Engine.ONE_STACK and Engine.PairStackFormatter("", "")
+    return f and Engine.pairRuleOK["\1"] and f or nil
+  end
+
+  -- The stacks of a sub-text without the time, on the stack count fs of o (what holds the button: an attachment, a
+  -- look of conditions, a member's copy, a sorted row's frame, an animation's copy), alone ("%s", "%1.s") or with words
+  -- around them ("x%s", "%s stacks": tp, its TextPlan), as WA writes them (Engine.CountFormatter). Bound once per button
+  -- and words (o.countBind "words|..."). False when the game takes no such words (Engine.countRefused, for the status
+  -- line): the text is left to WA then; a lone one keeps the plain count its button was made with. Safe time, or a
+  -- frame's initializeFrame.
+  Engine.countRefused = {}
+  function Engine.BindLoneCount(o, fs, sub, tp, plan)
+    local prefix, suffix = "", ""
+    if tp and not tp.pure then prefix, suffix = Engine.PairWords(tp, plan, sub) end
+    local key = table.concat({ "words", tostring(o.button), prefix, suffix }, "|")
+    if o.countBind == key then return true end
+    local f = Engine.CountFormatter(prefix, suffix)
+    local ok = f ~= nil and pcall(o.button.SetApplicationCount, o.button, fs, { formatter = f })
+    if ok then o.countBind = key end
+    if prefix .. suffix == "" then
+      if not ok and o.countBind then                 -- back to the plain count
+        pcall(o.button.SetApplicationCount, o.button, fs, nil)
+        o.countBind = nil
+      end
+      return true
+    end
+    Engine.countRefused[prefix .. "\1" .. suffix] = not ok or nil
+    return ok
+  end
+
+  -- whether the game took the words of such a text (plain data: what Engine.BindLoneCount met)
+  function Engine.WordsRefused(tp, plan, sub)
+    local prefix, suffix = Engine.PairWords(tp, plan, sub)
+    return Engine.countRefused[prefix .. "\1" .. suffix] or false
+  end
+
+  -- a text whose words name the spell (%n) or show its icon (%i), on a sorted row's frame whose auras are of several
+  -- spells: every frame takes the first child's words, so it is not drawn (as its static texts, Engine.DrawPlainSubs)
+  function Engine.WordsOff(o, tp, sub)
+    if not (tp and not tp.pure and (o.noSpellTexts or o.noIconTexts)) then return false end
+    local keys = Engine.TextKeys(sub.text_text)
+    return ((keys.n and o.noSpellTexts) or (keys.i and o.noIconTexts)) and true or false
   end
 
   -- A lone %p in its sub-text's colour (BuildSlot's plain binding draws it white), or with the colour curve
@@ -6323,12 +6446,7 @@ do
       pcall(att.button.SetDurationText, att.button, s.duration, DurationOptions(tp, bare, plan, c,
         function(sym) return Engine.TimeFormatter(data, "displayText_format_", sym) end, bare and tp.parts[1].sym or nil))
     elseif kind == "count" then
-      local f
-      if not tp.pure then
-        local whole = TextWith(tp, plan, function() return "\1" end)
-        local at = whole:find("\1", 1, true)
-        f = StackFormatter(whole:sub(1, at - 1), whole:sub(at + 1))
-      end
+      local f = Engine.CountFormatter(Engine.PairWords(tp, plan))      -- as a sub-text's (Engine.BindLoneCount)
       pcall(att.button.SetApplicationCount, att.button, s.count, f and { formatter = f } or nil)
       fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1)
     else
@@ -6391,8 +6509,7 @@ do
     end
     local raw = tostring(sub.text_text or "")
     if Trim(raw) == "" then return nil end
-    local typed = raw:gsub("\\n", "\n")
-    local tp = TextPlan(data, typed)
+    local tp = TextPlan(data, raw)
     local named = tp and tp.kind == "name" and tp.single
                   and (data.regionType == "icon" or (part ~= nil and part ~= "slot") or Engine.NameTextIndex(data) ~= i)
     if not (tp and (tp.kind == "plain" or named)) then return nil end
@@ -6435,19 +6552,71 @@ do
     return 0
   end
 
-  -- The status line's words on the display's static sub-texts: the ones drawn with the display, and every other
-  -- text left to WeakAuras and why (shown whenever WeakAuras shows the display). Not a text another note covers
-  -- (one with a role, Engine.SubTextRoles; time and stacks the engine cannot draw, Engine.SubTextNotes), nor the lone
-  -- %n a bar's or texture's Found slot gives to the game's name text (Engine.NameTextIndex) where the display has no
-  -- Missing part; with one, that %n is drawn only while the aura is present when the Missing part cannot draw it.
-  -- Nothing for Show On: Always (WA's icon is always there, and so are its texts). In a packed or sorted Dynamic Group
-  -- WA's own texts are hidden (Dyn.Note): the ones the engine does not draw are named as hidden there. A sorted row
-  -- draws every frame from its first child, by that child's settings (its conditions, its code), and no text with the
-  -- spell's name or icon when its children track different spells. Last, WA's other sub-elements (Engine.DECOR), which
+  -- The tabs' words on a sub-text the game writes (role: Engine.SubTextRoles; tp: its TextPlan), where the player does not
+  -- see it as WeakAuras would show it: none on a display shown while its aura is missing, only a lone %p on an icon shown
+  -- for the time left; not in a sorted row whose children's spells differ (words with %n or %i); words that go with the
+  -- aura; a condition WA applies itself (Engine.TextLive), which changes only WA's own, hidden text. Not one whose time or
+  -- stacks another text took with the live aura (Engine.SubTextNotes). plan: the display's whole plan; gp: its Dynamic
+  -- Group's, when the game packs or sorts it.
+  function Engine.GameTextNotes(data, plan, gp, i, sub, role, tp)
+    local out, shown = {}, Engine.TextShown(sub)
+    local sorted = gp and gp.sorted
+    if plan.mode == "missing" then
+      if not tp.pure then                                -- a lone %p or %s is empty then in WeakAuras too
+        out[1] = Engine.TextNote(
+          T("|cffff9933Note:|r the text '%s' is not drawn: while the aura is missing it has no time and no stacks to write."):format(shown),
+          T("a text with the aura's time or stacks is not drawn while the aura is missing (it has none then)"), true)
+      end
+      return out
+    elseif plan.parts and not plan.parts.found then
+      local first                                        -- the text its countdown is written in (CountdownSub)
+      for k, s in ipairs(data.subRegions) do
+        if s.type == "subtext" and s.text_visible ~= false and Trim(s.text_text) == "%p" then first = k; break end
+      end
+      if i ~= first then
+        if tp.pure and tp.kind == "count" then return out end   -- the stack count: in the line's 'Not available'
+        out[1] = first and shown == "%p" and Engine.TakenNote(sub, data.subRegions[first], "time")
+          or Engine.TextNote(
+            T("|cffff9933Note:|r the text '%s' is not drawn: an icon shown for the time left writes the time only in a text that is '%%p' alone, and no stacks."):format(shown),
+            T("a text is not drawn: an icon shown for the time left writes the time only in a text that is '%p' alone, and no stacks"), true)
+        return out
+      end
+    elseif role == "time" or role == "stacks" then
+      return out
+    elseif role == "s" and sorted and Engine.WordsOff({ noSpellTexts = gp.manySpells, noIconTexts = gp.manyIcons }, tp, sub) then
+      out[1] = Engine.TextNote(
+        T("|cffff9933Note:|r the text '%s' is not drawn in the sorted row: every frame takes the first child's words, and the children's spells differ."):format(shown),
+        T("a text with the spell's name or icon is not drawn in the sorted row, as the children's spells differ"), true)
+      return out
+    elseif not tp.pure and (plan.mode == "always" or plan.missingPart or plan.buffed) then
+      out[1] = T("|cffff9933Note:|r the text '%s' shows only while the aura is present."):format(shown)
+    end
+    -- not said twice: Engine.ConditionNotes, where it is there, names the text among what such a condition changes
+    if not Engine.ConditionNotes and Engine.TextLive(data, i, plan) then
+      -- conditions on the stacks or the time left are drawn as looks of the live aura (Engine.StackLooks, Engine.TimeLooks):
+      -- not for a group trigger, Show On: Always, an icon with a part for the time left, or in a sorted row
+      local looks = plan.mode == "active" and not (plan.group or plan.parts or sorted)
+      out[#out + 1] = Engine.TextNote(
+        (looks and T("|cffff9933Note:|r the text '%s' does not follow the condition that changes it: the game writes this text, and only conditions on 'Stacks' and 'Remaining Duration' reach it.")
+          or T("|cffff9933Note:|r the text '%s' does not follow the condition that changes it: the game writes this text.")):format(shown),
+        T("a text the game writes does not follow a condition that changes it"), true)
+    end
+    return out
+  end
+
+  -- The tabs' words on the display's other sub-texts: the static ones drawn with the display, the ones the game writes but
+  -- not as WeakAuras would show them (Engine.GameTextNotes), and every other text, left to WeakAuras, and why (shown
+  -- whenever WeakAuras shows the display). A text with the aura's time or stacks that the engine cannot draw shows its words
+  -- only. Not the lone %n a bar's or texture's Found slot gives to the game's name text (Engine.NameTextIndex) where the
+  -- display has no Missing part; with one, that %n is drawn only while the aura is present when the Missing part cannot draw
+  -- it. Show On: Always: no word on static texts (WA's icon is always there, and so are its texts). In a packed or sorted
+  -- Dynamic Group WA's own texts are hidden (Dyn.Note): the ones the engine does not draw are named as hidden there. A
+  -- sorted row draws every frame from its first child, by that child's settings (its conditions, its code), and no text with
+  -- the spell's name or icon when its children track different spells. Last, WA's other sub-elements (Engine.DECOR), which
   -- WA draws itself. plan: the display's whole plan.
   function Engine.PlainNotes(data, plan)
     local out, drawn = {}, {}
-    if not plan or plan.mode == "always" then return out end
+    if not plan then return out end
     local own, ownPlan = data, plan
     local gp = not plan.group and Engine.DynRowPlan(data) or nil
     if gp and gp.sorted and gp.tpl and gp.tpl ~= data.id then
@@ -6456,33 +6625,56 @@ do
       if td and tplan then data, plan = td, tplan end
     end
     local icon = data.regionType == "icon"
+    local always = plan.mode == "always"
     local texts = data.regionType ~= "text" and type(data.subRegions) == "table" and data.subRegions or {}
     local nameIdx = not icon and #texts > 0 and Engine.NameTextIndex(data) or nil
     local roles = #texts > 0 and Engine.SubTextRoles(data) or {}
+    local live = plan.parts and plan.parts.found or (not plan.parts and plan.mode ~= "missing" and plan) or nil
+    if data.regionType == "text" and (TextPlan(data) or {}).oneLine then
+      out[1] = T("|cffff9933Note:|r the line break in your text is drawn as a space, as the time and the stacks are two texts of the game side by side.")
+    end
     for i, sub in ipairs(texts) do
       local raw = sub.type == "subtext" and sub.text_visible ~= false and Trim(sub.text_text) or ""
-      if raw ~= "" and not roles[i] then
-        local shown = raw:gsub("|", "||")              -- as typed, not read as a colour or a line break
-        local tp, why = TextPlan(data, raw)
+      local shown, role, tp, why = Engine.TextShown(sub), roles[i], nil, nil
+      if raw ~= "" then tp, why = TextPlan(data, raw) end
+      if role == "s" and live and not tp.pure and Engine.WordsRefused(tp, live, sub) then
+        role, tp, why = nil, nil, T("the game did not take its words around the stack count")
+      end
+      if raw ~= "" and role then
+        for _, n in ipairs(Engine.GameTextNotes(own, ownPlan, gp, i, sub, role, tp)) do out[#out + 1] = n end
+      elseif raw ~= "" then
         local keys = Engine.TextKeys(raw)
         local lone = tp and tp.kind == "name"
         local row                                         -- the reason is the sorted row's own
+        local mute, still, label                          -- WA's own without its values; with ones that never change;
+                                                          -- an icon's %n of no one spell
         -- the lone %n the Found slot's name text of the game draws (a bar or texture shown with the aura)
         local nameText = lone and i == nameIdx and plan.mode ~= "missing"
         local far = math.abs(tonumber(sub.text_anchorXOffset) or 0) > Engine.PLAIN_FAR
                     or math.abs(tonumber(sub.text_anchorYOffset) or 0) > Engine.PLAIN_FAR
-        if nameText and not (plan.missingPart or plan.buffed) then
+        if not tp then
+          if Engine.ReadsAuraOnly(data, plan, raw) then
+            mute = (keys.p or keys.t) and keys.s and T("the time and the stacks") or keys.s and T("the stacks") or T("the time")
+          elseif Engine.ReadsAuraOnly(data, plan, raw, true) then
+            still = true
+          elseif always then
+            why = nil                                    -- what WA does have, on WA's icon
+          end
+        elseif nameText and not (plan.missingPart or plan.buffed) then
           why = nil                                      -- the game's name text, with the aura (the Kept words)
-        elseif tp and (tp.kind == "plain" or lone) then
-          if plan.group then why = T("a group trigger's copies do not draw it")
+        else
+          if lone and not tp.single and icon and (always or not plan.group) then
+            label = true
+            why = T("on an icon EverAuras draws only the name of one tracked spell")
+          elseif always then why = nil                   -- WA's icon is always there, and so are its texts
+          elseif plan.group then why = T("a group trigger's copies do not draw it")
           elseif (sub.rotateText or "NONE") ~= "NONE" then why = T("it is rotated")
           elseif Engine.TextLive(data, i, plan) then why = T("a condition WeakAuras applies itself changes it")
           elseif Engine.CodeTouchesSubs(data, plan) then why = T("the display's custom code reaches its sub-elements and may write it")
           elseif far then why = T("it is moved more than %d px from its anchor, where the engine's clips could cut it off"):format(Engine.PLAIN_FAR)
-          elseif lone and not tp.single and icon then
-            why = T("the aura's name: icons have no name text of the game, so only the name of one tracked spell is drawn")
           elseif lone and not tp.single then
-            why = T("only the name of one tracked spell can be drawn, and the display tracks several")
+            why = plan.nameless and T("only the name of one tracked spell can be drawn, and the trigger names none")
+                  or T("only the name of one tracked spell can be drawn, and the display tracks several")
           elseif not Engine.PlainSubText(data, i, sub, plan, "clip") then
             why = T("the icon shown while the aura runs out writes its words in the game's time format: it reads { } and % itself, and only words and icons are tried there, not colour codes, atlases or line breaks")
           elseif gp and gp.sorted and ((gp.manySpells and keys.n) or (gp.manyIcons and keys.i)) then
@@ -6492,28 +6684,41 @@ do
             why = nil
             drawn[#drawn + 1] = "'" .. shown .. "'"
           end
-        elseif tp and tp.kind == "count" and not tp.pure then
-          why = T("stacks with other words: a sub-text can show the stacks alone, '%s', or together with the time, '%p (%s)'")
-        elseif tp or ((keys.p or keys.t) and keys.s) then
-          why = nil                                      -- drawn by the engine, or covered by another note
         end
         -- a later child of a sorted row: the first child's settings decide
         if why and not row and data ~= own then
           why = T("every frame of the sorted row is drawn from its first child '%s', where %s"):format(tostring(gp.tpl), why)
         end
+        local plainWhy = why and why:gsub("|", "/") or ""
         if why and nameText then
           -- a refresh bar or texture: WA's own is hidden, the name text draws it with the aura, the Missing part cannot
-          out[#out + 1] = T("|cffff9933Note:|r the text '%s' is drawn only while the aura is present (the game's name text); while it is absent, it is not drawn: %s.")
-            :format(shown, why)
+          out[#out + 1] = Engine.TextNote(
+            T("|cffff9933Note:|r the text '%s' is drawn only while the aura is present (the game's name text); while it is absent, it is not drawn: %s."):format(shown, why),
+            T("a text with the aura's name is not drawn while the aura is missing"), true)
         elseif why and gp then
-          out[#out + 1] = T("|cffff9933Note:|r the text '%s' is hidden while the display is in its Dynamic Group's row, where WeakAuras' own texts are hidden: %s.")
-            :format(shown, why)
+          out[#out + 1] = Engine.TextNote(
+            T("|cffff9933Note:|r the text '%s' is hidden while the display is in its Dynamic Group's row, where WeakAuras' own texts are hidden: %s."):format(shown, why),
+            T("a text is hidden in the row of its Dynamic Group: %s"):format(plainWhy), true)
+        elseif why and mute then
+          out[#out + 1] = Engine.TextNote(
+            T("|cffff9933Note:|r the text '%s' stays WeakAuras' own, which gets no aura data on a display the game draws, also out of combat, so it shows its words without %s: %s."):format(shown, mute, why),
+            T("a text shows its words without %s: %s"):format(mute, plainWhy), true)
+        elseif why and still then
+          out[#out + 1] = Engine.TextNote(
+            T("|cffff9933Note:|r the text '%s' stays WeakAuras' own, which gets no aura data on a display the game draws, also out of combat, so what it reads of the aura is empty or never changes: %s."):format(shown, why),
+            T("a text reads what WeakAuras does not get on a display the game draws: %s"):format(plainWhy), true)
+        elseif why and label then
+          out[#out + 1] = Engine.TextNote(
+            (plan.nameless and T("|cffff9933Note:|r the text '%s' does not show the aura's name: the trigger names no spell, and WeakAuras gets no aura data on a display the game draws. On a Progress Bar or a Texture the game writes the name.")
+              or T("|cffff9933Note:|r the text '%s' stays WeakAuras' own: it shows whenever WeakAuras shows the display, also without the aura, and reads the same name whichever of its auras is up.")):format(shown),
+            T("its text '%n' does not show the name of the aura that is up"), true)
         elseif why then
           out[#out + 1] = T("|cffff9933Note:|r the text '%s' stays WeakAuras' own (%s), so it shows whenever WeakAuras shows the display, also while the engine draws nothing there.")
             :format(shown, why)
         end
       end
     end
+    if always then return out end
     if #drawn > 0 then
       table.insert(out, 1, T("Static texts (%s) are drawn with the display, so they show only while it does."):format(table.concat(drawn, ", ")))
     end
@@ -7251,17 +7456,17 @@ do
     if ap.start then
       local isText = data.regionType == "text"
       local copy = isText and T("on a copy of the text")
-                   or (plan and plan.group and T("on a copy of the display that keeps only a lone stack count (%s) of its texts"))
-                   or T("on a copy of the display that keeps, of its texts, only the static ones the engine draws and a lone stack count (%s)")
+                   or (plan and plan.group and T("on a copy of the display that keeps, of its texts, only the stacks (%s, also with words)"))
+                   or T("on a copy of the display that keeps, of its texts, only the static ones the engine draws and the stacks (%s, also with words)")
       local takeOver = isText and T("the text itself takes over")
                        or T("the display itself takes over with all its texts and a static glow (an animated glow shows at once)")
       said[#said + 1] = T("Start is played by the game when the aura is put on, also in combat (not when you switch to a target or meet someone who already has it; not for auras without a duration), %s; after %d s %s. After each refresh of the aura (also a stack that refreshes it) the copy stands in again for %d s, and if the game redraws its auras within the first %d s (it does when you enter or leave combat), the animation starts again.")
         :format(copy, ap.start.x, takeOver, ap.start.x, ap.start.x)
     elseif ap.rowStart then
       local x = ap.rowStart.x
-      -- the copy carries the frame's icon, swipe, border and a lone %s (Engine.StyleRowCopy), so those move
+      -- the copy carries the frame's icon, swipe, border and its stacks (Engine.StyleRowCopy), so those move
       -- with it; the frame's static glow waits for the frame
-      said[#said + 1] = T("Start is played by the game on each frame of the sorted row when that frame's aura is put on, also in combat (not when you switch to a target or meet someone who already has it; not for auras without a duration; not when the row only re-sorts), on a copy of the frame (its icon, swipe and border, the static texts the engine draws and a lone stack count %%s); after %d s the frame itself takes over (its static glow too; an animated glow and the %%p text show at once in their places). After each refresh the copy stands in again for %d s, and if the game redraws its auras within the first %d s (it does when you enter or leave combat), the animation starts again. All children of the group have this Start.")
+      said[#said + 1] = T("Start is played by the game on each frame of the sorted row when that frame's aura is put on, also in combat (not when you switch to a target or meet someone who already has it; not for auras without a duration; not when the row only re-sorts), on a copy of the frame (its icon, swipe and border, the static texts the engine draws and the stacks, %%s, also with words); after %d s the frame itself takes over (its static glow too; an animated glow and the %%p text show at once in their places). After each refresh the copy stands in again for %d s, and if the game redraws its auras within the first %d s (it does when you enter or leave combat), the animation starts again. All children of the group have this Start.")
         :format(x, x, x)
     elseif ap.startWhy then
       said[#said + 1] = T("Start: %s."):format(ap.startWhy)
@@ -7502,13 +7707,17 @@ do
     Engine.DrawPlainSubs(rig, region, data, (not o.copyOf and plan and plan.mode ~= "always") and (rig.texts or rig.layer) or nil,
                          "plain", rig.layer)
     if not rig.count then return end
-    -- a lone %s sub-text as the display draws it (MirrorTexts), hung on the copy so it moves with it; a
-    -- text with time and stacks together waits for the display (its time is the display's duration text)
-    local sub
-    for i, role in pairs((Engine.SubTextRoles(data))) do
-      if role == "s" then sub = data.subRegions[i] end
+    -- the stacks' sub-text (%s, alone or with words) as the display draws it (MirrorTexts), hung on the copy so it
+    -- moves with it; one with time and stacks waits for the display (its time is the display's duration text)
+    local sub, tp
+    local roles, plans = Engine.SubTextRoles(data)
+    for i, role in pairs(roles) do
+      if role == "s" then sub, tp = data.subRegions[i], plans[i] end
     end
-    if not sub then rig.count:SetAlpha(0); return end
+    if not sub or Engine.WordsOff(rig, tp, sub) or not Engine.BindLoneCount(rig, rig.count, sub, tp, plan) then
+      rig.count:SetAlpha(0)
+      return
+    end
     Engine.SetAnchors(nil, rig.count, Engine.LayerAnchors(region, StyleShadowText(region, rig.count, sub, true, nil), rig.layer))
     rig.count:SetAlpha(1)                       -- Shown is secret on a count text; Alpha is ours
   end
@@ -7694,11 +7903,33 @@ do
   end
 end
 
+-- A condition WA applies itself switches a text or a glow on by WA's own setter (SetVisible), also when it is undone:
+-- one the engine draws or keeps hidden (att.mirrored) then stood there too, a text with its bare words beside the game's,
+-- until WA laid the display out again. It goes out again at once. WA's modify makes a text's setter anew, so each time it
+-- is hidden (Engine.OnLayout, after every modify) the setter is looked at. The frames are pooled: sub.foreverHider is the
+-- display that hid it last, and only while the frame is still that display's (Engine.MarkedSub).
+function Engine.KeepHidden(att, sub, tag)
+  if type(tag) ~= "table" or (tag.type ~= "subtext" and tag.type ~= "subglow") then return end
+  sub.foreverHider = att
+  local set = sub.SetVisible
+  if type(set) ~= "function" or set == sub.foreverSetVisible then return end
+  sub.foreverSetVisible = function(self, visible, ...)
+    set(self, visible, ...)
+    local a = visible and self.foreverHider
+    if not (a and a.active) then return end
+    for ri, t in pairs(a.mirrored or {}) do
+      if Engine.MarkedSub(a.region, ri, t) == self then self:SetShown(false); return end
+    end
+  end
+  sub.SetVisible = sub.foreverSetVisible
+end
+
 local function SetMirroredShown(att, shown)
   if not att.mirrored then return end
   for ri, tag in pairs(att.mirrored) do
     local sub = Engine.MarkedSub(att.region, ri, tag)   -- the frame WA has for it now (MirrorTexts)
     if sub and sub.SetShown and (not shown or Engine.SubOn(tag)) then sub:SetShown(shown) end
+    if sub and not shown then Engine.KeepHidden(att, sub, tag) end
   end
 end
 
