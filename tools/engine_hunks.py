@@ -332,6 +332,16 @@ PROTOTYPES_HUNKS = [
     # Lua error. Upstream's own helper says no when the game does not tell. (Without the option extraUnit is "".)
     ('        init = "UnitIsUnit(unit, extraUnit)",\n',
      '        init = "extraUnit ~= \'\' and Private.ExecEnv.UnitIsUnit(unit, extraUnit)", -- Forever: secret for units such as targettarget in dungeons and raids\n'),
+    # Threat Situation on a unit asks UnitDetailedThreatSituation for everything. Against bosses the game can keep its answers secret
+    # (SecretWhenUnitThreatValuesRestricted), 'Aggro' and 'Status' with them, although whether you have aggro is not to be hidden:
+    # UnitThreatSituation goes by another rule (SecretWhenUnitThreatStateRestricted), which leaves you against a boss readable. So the
+    # two are asked there when the amounts are secret; a secret answer stays one, and then neither matches, as before.
+    ("          aggro, status, threatpct, rawthreatpct, threatvalue = M33kAuras.UnitDetailedThreatSituation('player', unit)\n",
+     "          aggro, status, threatpct, rawthreatpct, threatvalue = M33kAuras.UnitDetailedThreatSituation('player', unit)\n"
+     "          if hasanysecretvalues(aggro, status) then -- Forever: the amounts are secret, whether you have aggro need not be\n"
+     "            status = UnitThreatSituation('player', unit)\n"
+     "            if issecretvalue(status) or status == nil then aggro = status else aggro = status == 2 or status == 3 end\n"
+     "          end\n"),
     # Cast, 'Interruptible': of a cast the game keeps secret nobody can tell whether it can be interrupted, and the option says
     # that neither setting matches it then. 'Not Interruptible' tests "(not interruptible)", which holds for an unknown answer
     # too, so it let every cast of other units through. With Inverse the option is not part of the trigger.
@@ -983,6 +993,7 @@ CHECKS = {
         "if not issecretvalue(total) then -- Forever: no math.max on a secret value",
         "if not issecretvalue(total) then -- Forever: secret for everybody but you and your pet",
         'ret = ret .. "if castIsSecret then return false end\\n"',
+        "if issecretvalue(status) or status == nil then aggro = status else aggro = status == 2 or status == 3 end",
         "init = \"extraUnit ~= '' and Private.ExecEnv.UnitIsUnit(unit, extraUnit)\", -- Forever"],
     # what the engine reads there: one message per severity, by key, and the title and icon that go with it
     "M33kAuras/AuraWarnings.lua": ["foreverAll = warnings, -- Forever", "    warnings[uid][key] = {\n      severity = severity,\n      message = message\n    }\n",

@@ -2882,15 +2882,15 @@ do
   end
 
   KIND["Threat Situation"] = function(t, i, data, add, r)
-    local names = { "status", "aggro", "threatpct", "rawthreatpct", "threatvalue" }
     if t.unit ~= "none" then
-      local f, c = Filters(t, "Threat Situation", names), nil
-      names[#names + 1], names[#names + 2] = "value", "total"
-      c = Reads(data, i, "Threat Situation", names)
+      -- the amounts only: 'Aggro' and 'Status' are asked on their own where the game keeps the amounts secret
+      -- (engine_hunks.PROTOTYPES_HUNKS, Threat Situation)
+      local f = Filters(t, "Threat Situation", { "threatpct", "rawthreatpct", "threatvalue" })
+      local c = Reads(data, i, "Threat Situation", { "threatpct", "rawthreatpct", "threatvalue", "value", "total" })
       if f or c then
-        add("part", (f and T("against bosses the game can keep your threat secret from addons; the filter (%s) then does not match. Unit 'At Least One Enemy' still tells whether you have aggro.")
-          or T("against bosses the game can keep your threat secret from addons; conditions on it (%s) then do not match. Unit 'At Least One Enemy' still tells whether you have aggro.")):format(f or c),
-          T("against bosses the game can keep your threat secret; what it checks of it then does not match"))
+        add("part", (f and T("against bosses the game can keep the amount of your threat secret from addons; the filter (%s) then does not match. 'Aggro' and 'Status' still tell whether you have aggro.")
+          or T("against bosses the game can keep the amount of your threat secret from addons; conditions on it (%s) then do not match. 'Aggro' and 'Status' still tell whether you have aggro.")):format(f or c),
+          T("against bosses the game can keep the amount of your threat secret; what it checks of it then does not match"))
       end
       Identity(t, i, data, add, "target")
     end
