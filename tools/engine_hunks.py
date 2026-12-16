@@ -119,6 +119,35 @@ BUFFTRIGGER2_HUNKS = [
 # wrong while the game keeps a value secret. Upstream now covers the rest on Forever itself (queued spells
 # 034d0c5, Spell Usable in combat bf5f5b3, %p on secret durations 7584179).
 PROTOTYPES_HUNKS = [
+    # Global Cooldown in a fight, with the GenericTrigger.lua hunks: while the game keeps its times secret the trigger goes by its
+    # duration object, which draws it. There is no time to compare then, so a condition on the time left does not match.
+    ('        local duration, expirationTime, name, icon = M33kAuras.GetGCDInfo()\n'
+     '        local hasSpellName = M33kAuras.GcdSpellName();\n',
+     '        local duration, expirationTime, name, icon = M33kAuras.GetGCDInfo()\n'
+     '        local hasSpellName = M33kAuras.GcdSpellName();\n'
+     '        -- Forever: in a fight its times are secret, and its duration object draws it\n'
+     '        local durationObject = M33kAuras.GetGCDDurationObject()\n'
+     '        if durationObject then duration, expirationTime = nil, nil end\n'),
+    ('        init = "\'timed\'",\n'
+     '        test = "true",\n'
+     '        store = true\n'
+     '      },\n'
+     '      {\n'
+     '        hidden = true,\n'
+     '        test = "(inverse and duration == 0) or (not inverse and duration > 0 and hasSpellName)"\n',
+     '        init = "durationObject and \'durationObject\' or \'timed\'", -- Forever\n'
+     '        test = "true",\n'
+     '        store = true\n'
+     '      },\n'
+     '      {\n'
+     '        name = "durationObject", -- Forever: the global cooldown while its times are secret\n'
+     '        hidden = true,\n'
+     '        test = "true",\n'
+     '        store = true\n'
+     '      },\n'
+     '      {\n'
+     '        hidden = true,\n'
+     '        test = "(durationObject and not inverse and hasSpellName) or (not durationObject and ((inverse and duration == 0) or (not inverse and duration > 0 and hasSpellName)))"\n'),
     # Spell Known helper: IsSpellKnown moved to C_SpellBook on Forever
     ("local function IsSpellKnownOrOverridesAndBaseIsKnown(spell, pet)\n  if spell == 0 then return false end\n  if IsSpellKnown(spell, pet) then\n",
      "local function IsSpellKnownOrOverridesAndBaseIsKnown(spell, pet)\n  if spell == 0 then return false end\n  if Private.ExecEnv.IsSpellKnown(spell, pet) then\n"),
@@ -546,6 +575,58 @@ end
          '-- Forever: auras written for another WeakAuras port on this client call the addon by that port\'s name. Inside aura\n-- code that name means this addon too, like the WeakAuras name, also when that port is loaded as well: the\n-- WeakAuras functions those auras call are the same here, and one only that port has is a nil field. Outside aura\n-- code nothing changes.\noverridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras\n\n-- WORKAROUND API which return Mixin\'d values need those mixin "rawgettable" in caller\'s fenv #5071\n'),
     ],
     "M33kAuras/GenericTrigger.lua": [
+        # The global cooldown in a fight. The game keeps the times of 29515, the spell WeakAuras reads it from, secret there, so
+        # CheckGCD gave up: the Global Cooldown trigger showed nothing in a fight, and Cooldown triggers with 'Show Global
+        # Cooldown' were not told of one. Whether it runs is never secret (SpellCooldownInfo.isActive, spellshareddocumentation.lua),
+        # and its duration object draws it. No event marks its end, so it is asked for ten times a second while it runs.
+        ("  local gcdEndCheck;\n  local gcdModrate\n",
+         "  local gcdEndCheck;\n  local gcdModrate\n"
+         "  local foreverGCD = {} -- Forever: the global cooldown while its times are secret: object (its duration object), polling\n"),
+        ("  local function CheckGCD()\n"
+         "    if C_Secrets.ShouldSpellCooldownBeSecret(GCD_SPELLID) then return end\n"
+         "    local event;\n",
+         "  local function CheckGCD(fromPoll)\n"
+         "    if C_Secrets.ShouldSpellCooldownBeSecret(GCD_SPELLID) then\n"
+         "      -- Forever: in a fight its times are secret, but not whether it runs; its duration object draws it\n"
+         "      local info = C_Spell.GetSpellCooldown(GCD_SPELLID)\n"
+         "      local ran, news = (gcdStart or foreverGCD.object) ~= nil, nil\n"
+         "      gcdStart, gcdDuration, gcdModrate, gcdEndCheck = nil, nil, nil, 0\n"
+         "      if info and info.isActive then\n"
+         "        if not (fromPoll and foreverGCD.object) then\n"
+         "          foreverGCD.object = C_Spell.GetSpellCooldownDuration(GCD_SPELLID)\n"
+         "          news = ran and \"GCD_CHANGE\" or \"GCD_START\"\n"
+         "        end\n"
+         "        if not foreverGCD.polling then -- no event marks its end\n"
+         "          foreverGCD.polling = true\n"
+         "          timer:ScheduleTimerFixed(function() foreverGCD.polling = nil; CheckGCD(true) end, 0.1)\n"
+         "        end\n"
+         "      elseif ran then\n"
+         "        foreverGCD.object, gcdSpellName, gcdSpellIcon = nil, nil, nil\n"
+         "        news = \"GCD_END\"\n"
+         "      end\n"
+         "      if news and not M33kAuras.IsPaused() then\n"
+         "        Private.ScanEvents(news)\n"
+         "      end\n"
+         "      return\n"
+         "    end\n"
+         "    local wasSecret = foreverGCD.object ~= nil -- Forever: it ran as the fight ended\n"
+         "    foreverGCD.object = nil\n"
+         "    local event;\n"),
+        ("      if(gcdStart) then\n"
+         "        event = \"GCD_END\"\n"
+         "      end\n",
+         "      if(gcdStart or wasSecret) then -- Forever: wasSecret\n"
+         "        event = \"GCD_END\"\n"
+         "      end\n"),
+        ("  ---@return number duration\n"
+         "  function M33kAuras.gcdDuration()\n",
+         "  ---@return userdata? durationObject the running global cooldown while its times are secret (Forever), else nil\n"
+         "  function M33kAuras.GetGCDDurationObject()\n"
+         "    return foreverGCD.object\n"
+         "  end\n"
+         "\n"
+         "  ---@return number duration\n"
+         "  function M33kAuras.gcdDuration()\n"),
         ('        _, mh_rem, mh_charges, mh_EnchantID, _, oh_rem, oh_charges, oh_EnchantID, _, rw_rem, rw_charges, rw_EnchantID = GetWeaponEnchantInfo();\n',
          '        -- Forever: through the shim in Compatibility.lua, which also sees Shaman imbues\n        _, mh_rem, mh_charges, mh_EnchantID, _, oh_rem, oh_charges, oh_EnchantID, _, rw_rem, rw_charges, rw_EnchantID = Private.ExecEnv.GetWeaponEnchantInfo();\n'),
         # Secret values in the filters of WeakAuras' own triggers (M33kAuras.lua has the same for the load options, Conditions.lua for
@@ -868,7 +949,9 @@ CHECKS = {
         "local function SafeForEachAura(unit, filter, maxCount, func, usePackedAura)\n  if not C_Secrets.ShouldAurasBeSecret() then",
         "missingCountFuncs[info.matchCountFunc]",
         "-- Forever: a display on this one member is asked again too, as the member may just have left\n        if unitExistScanFunc[unit] then"],
-    "M33kAuras/Prototypes.lua": ["if Private.ExecEnv.IsSpellKnown(spell, pet) then",
+    "M33kAuras/Prototypes.lua": ["local durationObject = M33kAuras.GetGCDDurationObject()",
+        'name = "durationObject", -- Forever: the global cooldown while its times are secret',
+        "if Private.ExecEnv.IsSpellKnown(spell, pet) then",
         "return Private.ExecEnv.IsSpellKnown(baseSpell, pet)",
         "local specificUnitCheck = unit == %q or Private.ExecEnv.UnitIsUnit(%q, unit)",
         'test = "not issecretvalue(unitisunit) and unitisunit", -- Forever',
@@ -914,7 +997,10 @@ CHECKS = {
         "if fn and _G[name] == nil and overridden[name] == nil then overridden[name] = fn end",
         'overridden["M33k" .. "Auras"] = overridden["M33k" .. "Auras"] or FakeM33kAuras',
         'overridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras'],
-    "M33kAuras/GenericTrigger.lua": ["local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown)",
+    "M33kAuras/GenericTrigger.lua": ["foreverGCD.object = C_Spell.GetSpellCooldownDuration(GCD_SPELLID)",
+        "if(gcdStart or wasSecret) then -- Forever: wasSecret",
+        "function M33kAuras.GetGCDDurationObject()",
+        "local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown)",
         "= Private.ExecEnv.GetWeaponEnchantInfo();",
         'arg.type == "multiselect") then\n    test = "(not issecretvalue("..name..") and "..test..")"\n  end\n',
         'local turned = string.match(arg.init, "^not ([%w_.]+%b())$");',
