@@ -55,8 +55,6 @@
   shows displays that are not loaded, and a display you resize while it is hidden keeps its place and its texts.
 - *Interruptible* on a *Cast* trigger: *Not Interruptible* let every cast of other units through, as the game does not
   tell addons which ones can be interrupted. Now neither setting matches such a cast; untick it to see them all.
-- *Aggro* and *Status* on a *Threat Situation* trigger no longer depend on the amount of your threat, which the game can
-  keep secret on bosses.
 - A display on one group member (party1, raid3) goes as that member leaves the group, also in a fight.
 - `%n` no longer shows the display's own name where the trigger names no spell (*Debuff Type*, for example).
 - A trigger of a kind EverAuras does not have, such as an imported *Range Check*, is named on the Display tab, and the

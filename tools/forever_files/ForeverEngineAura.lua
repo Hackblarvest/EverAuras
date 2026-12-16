@@ -2883,10 +2883,12 @@ do
 
   KIND["Threat Situation"] = function(t, i, data, add, r)
     if t.unit ~= "none" then
-      -- the amounts only: 'Aggro' and 'Status' are asked on their own where the game keeps the amounts secret
-      -- (engine_hunks.PROTOTYPES_HUNKS, Threat Situation)
-      local f = Filters(t, "Threat Situation", { "threatpct", "rawthreatpct", "threatvalue" })
-      local c = Reads(data, i, "Threat Situation", { "threatpct", "rawthreatpct", "threatvalue", "value", "total" })
+      -- Against your target, your focus and nameplates the amount of your threat is readable, also when that is a boss. With
+      -- Unit 'Boss' the game can keep it secret - the amounts only: 'Aggro' and 'Status' are asked on their own then
+      -- (engine_hunks.PROTOTYPES_HUNKS, Threat Situation).
+      local boss = type(t.unit) == "string" and t.unit:lower():find("^boss%d*$") ~= nil
+      local f = boss and Filters(t, "Threat Situation", { "threatpct", "rawthreatpct", "threatvalue" }) or nil
+      local c = boss and Reads(data, i, "Threat Situation", { "threatpct", "rawthreatpct", "threatvalue", "value", "total" }) or nil
       if f or c then
         add("part", (f and T("against bosses the game can keep the amount of your threat secret from addons; the filter (%s) then does not match. 'Aggro' and 'Status' still tell whether you have aggro.")
           or T("against bosses the game can keep the amount of your threat secret from addons; conditions on it (%s) then do not match. 'Aggro' and 'Status' still tell whether you have aggro.")):format(f or c),
