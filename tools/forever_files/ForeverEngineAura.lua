@@ -13809,11 +13809,35 @@ local function ComputeSig(region, data, plan)
   return table.concat(parts, "|")
 end
 
+-- The engine has two marks in the options' list: the yellow triangle (WeakAuras' severity "warning") for a display that is blind in
+-- combat (Engine.Verdict), the blue i ("info") for the others it has something to say about. Each has a key of its own, so a group's
+-- row can show both. No severity: no mark.
+Engine.WARN_BLIND = WARN .. "_blind"
+Engine.looked = {}                                         -- uid -> the text of a mark only the options gave (Engine.LookForList)
+Engine.redraw = nil                                        -- told of a new mark (its uid) while the options are open: set by them
+function Engine.PutMark(uid, severity, message)
+  local W = Private.AuraWarnings
+  if not uid or not W then return end                      -- (a warning without a display: WeakAuras would say it in chat)
+  local key, other = WARN, Engine.WARN_BLIND
+  if severity == "warning" then key, other = other, key end
+  if W.foreverAll then
+    -- Past WeakAuras' UpdateWarning, which has the rows of all groups around the display drawn anew at once, and again for the next
+    -- display: with a big group, seconds. The options draw them together, a moment later.
+    local own = W.foreverAll[uid] or {}
+    if not (severity or own[key] or own[other]) then return end
+    W.foreverAll[uid] = own
+    own[other], own[key] = nil, severity and { severity = severity, message = message } or nil
+    if Engine.redraw then Engine.redraw(uid) end
+  else
+    pcall(W.UpdateWarning, uid, other)
+    pcall(W.UpdateWarning, uid, key, severity, message)
+  end
+end
 local function SetWarning(att, uid, severity, message)
   local key = tostring(severity) .. "\n" .. tostring(message)
   if att.warn == key then return end
   att.warn = key
-  pcall(Private.AuraWarnings.UpdateWarning, uid, WARN, severity, message)
+  Engine.PutMark(uid, severity, message)
 end
 
 -- Region side; runs after every icon modify (incl. the mover's per-frame Add): idempotent and cheap.
@@ -13861,7 +13885,12 @@ function Engine.Sync(region, data)
     if att.want or att.active then att.want = nil; Schedule(region) end
     -- asked afresh: should the answer be yes by now, the trigger side's verdict still stands until the display is added again
     -- (Engine.SetupState: 'not engine-driven yet')
-    if isAura2 and ENGINE_REGIONS[data.regionType] then RefreshStatus(att, region, data) else SetWarning(att, data.uid, nil, nil) end
+    if isAura2 and ENGINE_REGIONS[data.regionType] then
+      RefreshStatus(att, region, data)
+    else
+      att.said = nil                                              -- not the engine's: only the options look whether it is blind
+      SetWarning(att, data.uid, nil, nil)                         -- (Engine.LookForList)
+    end
     return
   end
   local sig = ComputeSig(region, data, plan)
@@ -13888,7 +13917,152 @@ end
 -- that had to wait is set up). att.said: what it says of the engine's progress (Engine.SetupState)
 RefreshStatus = function(att, region, data, plan)
   att.said = Engine.SetupState(data) or "done"
-  SetWarning(att, data.uid, "info", (Engine.Explain(data, plan)))
+  local text, _, v = Engine.Explain(data, plan)
+  if data.uid then Engine.looked[data.uid] = nil end
+  SetWarning(att, data.uid, v and v.blind and "warning" or "info", text)
+end
+
+-- whether this character can use a display: it is loaded, or on standby until its Load tab lets it in (WeakAuras' false). nil: it is
+-- for another class, level, talent, item ..., or on Load: Never
+function Engine.CanLoad(id) return not WA.IsAuraLoaded or WA.IsAuraLoaded(id) ~= nil end
+
+-- A look at one display for the list, while the options are open (ForeverEngineAuraOptions.lua). The engine renews the marks of its
+-- own displays as it works on them; what their Dynamic Group or its other children changed for them, it says here. The others (without
+-- a frame, as one on standby since the login; without an Aura trigger; an Empty Base Region) get a mark here only: the triangle while
+-- they are blind and this character can use them.
+function Engine.LookForList(data)
+  local uid = data.uid
+  local r = data.id and Private.regions and Private.regions[data.id]
+  local region = type(r) == "table" and r.region or nil
+  local att = region and attachments[region]
+  if not uid then return end
+  if att and att.said then RefreshStatus(att, region, data, att.want or nil); return end
+  local v = Engine.CanLoad(data.id) and Engine.Verdict(data)
+  local text = v and v.blind and v.text or nil
+  if text == Engine.looked[uid] then return end
+  Engine.looked[uid] = text
+  Engine.PutMark(uid, text and "warning", text)
+end
+
+-- as the options close: the marks only they gave
+function Engine.ForgetLooks()
+  for uid in pairs(Engine.looked) do
+    Engine.looked[uid] = nil
+    Engine.PutMark(uid)
+  end
+end
+
+do
+  -- What the list makes of the marks: Private.AuraWarnings.GetAllWarnings (its rows) and FormatWarnings (the Information tab).
+  -- WeakAuras shows one message per severity: on a group's row the first child's, as if it spoke for the whole group, and of two
+  -- messages of one display either. So where the engine has a mark, the text behind that icon is put together here: on a group's row
+  -- how many displays it is about and the first of them, and below it what WeakAuras itself says with the same icon.
+  local W = Private.AuraWarnings
+  local all, rowOf, textOf = W and W.foreverAll, W and W.GetAllWarnings, W and W.FormatWarnings
+  if all and rowOf and textOf then
+    local OURS = { [WARN] = true, [Engine.WARN_BLIND] = true }
+    local NAMES = 5                                        -- on a group's row at most
+
+    -- The engine's mark of a display, weighed as it is read: the triangle is for displays this character can use (can), and that can
+    -- change at any time. A blind one that is not loaded has the blue i. One that only the options gave a mark has none then; it has
+    -- its mark for as long as they remember it (Engine.looked), whatever the engine does with the display meanwhile.
+    local function Mark(data, can)
+      local own = data.uid and all[data.uid]
+      if not own then return nil end
+      local blind, text = own[Engine.WARN_BLIND], Engine.looked[data.uid]
+      if text then
+        blind = can and (blind or { severity = "warning", message = text }) or nil
+        own[Engine.WARN_BLIND] = blind
+      elseif blind then
+        blind.severity = can and "warning" or "info"
+      end
+      return blind or own[WARN]
+    end
+
+    local function Name(data) return Engine.ChatForm("'" .. tostring(data.id) .. "'") end
+    local function Names(list)
+      local out = {}
+      for i = 1, math.min(#list, NAMES) do out[i] = Name(list[i]) end
+      if #list > NAMES then return T("%s and %d more"):format(table.concat(out, ", "), #list - NAMES) end
+      local last = table.remove(out)
+      return #out > 0 and T("%s and %s"):format(table.concat(out, ", "), last) or last
+    end
+
+    -- a group's row. list: the displays with this icon; n: all displays in the group, can: those of them loaded or on standby
+    local function GroupText(severity, list, n, can)
+      if severity == "warning" then
+        local who = can == 1 and T("the one display loaded or on standby in this group")
+                    or #list == can and T("all %d displays loaded or on standby in this group"):format(can)
+                    or T("%d of the %d displays loaded or on standby in this group"):format(#list, can)
+        return (#list == 1 and T("|cffff8800Blind in combat:|r %s: %s. Its own triangle says why; a click here opens it.")
+                or T("|cffff8800Blind in combat:|r %s: %s. The triangle at each one says why; a click here opens the first.")):format(who, Names(list))
+      end
+      local who = n == 1 and T("the one display in this group") or #list == n and T("all %d displays in this group"):format(n)
+                  or T("%d of the %d displays in this group"):format(#list, n)
+      return (#list == 1 and T("|cff33ff99Notes on combat:|r %s: %s. Its own i shows the note; a click here opens it.")
+              or T("|cff33ff99Notes on combat:|r %s: %s. The i at each one shows its note; a click here opens the first.")):format(who, Names(list))
+    end
+
+    -- the displays in a group and in the groups in it, in the order of the list
+    local function Leaves(data, see, depth)
+      for _, id in ipairs(data.controlledChildren) do
+        local child = WA.GetData(id)
+        if child and not child.controlledChildren then see(child)
+        elseif child and depth < 50 then Leaves(child, see, depth + 1) end
+      end
+    end
+
+    local function Fill(data, results, seen)
+      for severity, list in pairs(seen.ours) do
+        local first = list[1]
+        -- (WeakAuras goes by its first child with our key: where that one has the other icon, this one comes from the display itself)
+        local r = first and (results[severity] or rowOf(first.uid)[severity])
+        if r then
+          local group, both, keys = data.controlledChildren ~= nil, false, {}
+          local said = { group and GroupText(severity, list, seen.n, seen.can) or seen.text }
+          for key in pairs(seen.theirs[severity]) do keys[#keys + 1] = key end
+          table.sort(keys)
+          for _, key in ipairs(keys) do
+            local message, of = unpack(seen.theirs[severity][key])
+            said[#said + 1] = group and ("%s: %s"):format(Name(of), message) or message
+            both = both or of == first
+          end
+          -- a click opens the (first) display where its status text stands: on the Display tab, at an Empty Base Region on the Trigger
+          -- tab; on the Information tab when WeakAuras has a warning of its own there, as that one lists them all
+          r.message, r.auraId, r.key = table.concat(said, "\n\n"), first.id, severity == "warning" and Engine.WARN_BLIND or WARN
+          r.tab = both and "information" or first.regionType == "empty" and "trigger" or "region"
+          results[severity] = r
+        end
+      end
+    end
+
+    function W.GetAllWarnings(uid)
+      local data = Private.GetDataByUID(uid)
+      if not data then return {} end                       -- a row that stands a moment longer than its display
+      local seen = { ours = { info = {}, warning = {} }, theirs = { info = {}, warning = {} }, n = 0, can = 0 }
+      local function see(d)
+        local can = Engine.CanLoad(d.id)
+        local mark = Mark(d, can)
+        seen.n, seen.can = seen.n + 1, seen.can + (can and 1 or 0)
+        if mark then table.insert(seen.ours[mark.severity], d); seen.text = mark.message end
+        for key, o in pairs(d.uid and all[d.uid] or {}) do
+          local theirs = not OURS[key] and seen.theirs[o.severity]
+          if theirs and not theirs[key] then theirs[key] = { o.message, d } end
+        end
+      end
+      local ok
+      if data.controlledChildren then ok = Guard("marks", Leaves, data, see, 1) else ok = Guard("marks", see, data) end
+      local results = rowOf(uid)
+      if ok then Guard("marks", Fill, data, results, seen) end
+      return results
+    end
+
+    function W.FormatWarnings(uid)
+      local data = Private.GetDataByUID(uid)
+      if data then Guard("marks", Mark, data, Engine.CanLoad(data.id)) end
+      return textOf(uid)
+    end
+  end
 end
 
 ---------------------------------------------------------------------------- secret values in custom code
@@ -13921,6 +14095,7 @@ function Private.ForeverSecretCustomError(data, context, message)
       local region = type(r) == "table" and r.region or nil
       local att = region and attachments[region]
       if att and att.said and Engine.secretCode[uid] then Guard("status", RefreshStatus, att, region, data, att.want or nil) end
+      if Private.callbacks.Fire then Private.callbacks:Fire("ForeverSecretCode", uid, data.id, data) end   -- (one without an Aura trigger: Engine.LookForList)
     end)
   end
   return T("The custom code in '%s' (%s) reads a value WoW Forever keeps secret from addons (most of them in combat, some such as your current mana always), so that part of the aura cannot work. It is the aura's own code, not an EverAuras bug: turn the aura off, or replace the custom trigger with a built-in one.")
@@ -14031,12 +14206,18 @@ function Private.Resume(...) origResume(...); ScheduleAll() end
 -- a full Add: its custom code may be other code now. Told as the Add ends: what stopped in it (the same frame) stays
 Private.callbacks:RegisterCallback("Add", function(_, uid, id, data, simpleChange)
   if uid and not simpleChange and Engine.secretAt[uid] ~= GetTime() then Engine.secretCode[uid], Engine.secretAt[uid] = nil, nil end
+  -- Turned into an Empty Base Region: WeakAuras drops its old frame without a word, and no Engine.Sync runs for the new one. So the
+  -- mark, which spoke of the display as it was, goes here, and the old frame gives it none any more (Apply)
+  if type(data) == "table" and not data.controlledChildren and not ENGINE_REGIONS[data.regionType] then
+    for region, att in pairs(attachments) do if region.id == id then att.said = nil end end
+    Engine.PutMark(uid)
+  end
 end)
 Private.callbacks:RegisterCallback("AboutToDelete", function(_, uid) Engine.secretCode[uid], Engine.secretAt[uid] = nil, nil end)
 
 Private.callbacks:RegisterCallback("AboutToDelete", function(_, uid, id)
   decided[uid], nameWatch[uid], readd[uid], durWatch[uid], fpUsers[uid], lateUsers[uid] = nil, nil, nil, nil, nil, nil
-  Engine.allLayouts[uid] = nil
+  Engine.allLayouts[uid], Engine.looked[uid] = nil, nil
   for region, att in pairs(attachments) do
     if region.id == id and att.want then att.want = nil; Schedule(region) end
   end

@@ -329,4 +329,143 @@ table.insert(OptionsPrivate.registerRegions, function()
       return action
     end
   end
+
+  -- The marks in the list: which displays are blind in combat (the yellow triangle). The engine marks the displays it works on by itself,
+  -- but one on standby since the login has no frame yet, and one without an Aura trigger or an Empty Base Region is not the engine's at
+  -- all. So while the options are open, every display this character can use is looked at (Engine.LookForList): all of them once as the
+  -- options open, a few per frame, and later the ones that changed, with the other children of their Dynamic Group, whose places and
+  -- texts go by each other. Nothing waits or runs while the options are closed or a fight runs (the options close as one starts).
+  -- The rows of displays with a new mark are drawn from here too, whoever gave it (Engine.redraw): together, as the row of a group asks
+  -- every display in it.
+  if Engine.LookForList then
+    local MS, MOST = 4, 40                  -- of looking per frame: milliseconds, displays
+    local CALM, LATEST = 0.3, 2             -- what changed is looked at once nothing has changed for so many seconds (a display that is
+                                            -- dragged around changes every frame), at the latest so many after the first change
+    local DRAW = 0.25                       -- seconds between two times the rows are drawn anew, while there is more to look at
+    local opening, waits = 0, false         -- which opening of the options this is; whether the next step is on its way
+    local looked, could = {}, {}            -- uid -> looked at since it last changed; uid -> could load when last asked
+    local queue, at, rows = {}, 0, {}       -- the displays to look at, how far it is with them; uids whose rows wait to be drawn
+    local changed, due, drawn = 0, 0, 0     -- when: the first change not looked at yet, the look at it, the last drawing
+    local function Now() return debugprofilestop and debugprofilestop() or 0 end
+
+    local function Changed(data)
+      if data.uid then looked[data.uid] = nil end
+      local group = data.controlledChildren and data or data.parent and WA.GetData(data.parent)
+      if group and group.regionType == "dynamicgroup" then
+        for _, id in ipairs(group.controlledChildren or {}) do
+          local child = WA.GetData(id)
+          if child and child.uid then looked[child.uid] = nil end
+        end
+      end
+    end
+
+    -- what is left to look at
+    local function Collect()
+      local displays, sv = {}, _G[CoreName .. "Saved"]
+      for id, data in pairs(sv and sv.displays or {}) do
+        if type(data) == "table" and data.uid and not data.controlledChildren then
+          displays[#displays + 1] = data
+          local can = Engine.CanLoad(id)
+          if can ~= could[data.uid] then
+            if could[data.uid] ~= nil then Changed(data) end
+            could[data.uid] = can
+          end
+        end
+      end
+      queue, at = {}, 0
+      for _, data in ipairs(displays) do
+        if could[data.uid] and not looked[data.uid] then queue[#queue + 1] = data end
+      end
+    end
+
+    -- the rows of the displays with another mark now and of the groups they are in, where the list shows them
+    local function Draw()
+      drawn = GetTime()
+      local model = OptionsPrivate.auraListModel
+      for uid in pairs(rows) do
+        local entry = model and model.byUID[uid]
+        if entry then entry:UpdateWarning() end
+      end
+      wipe(rows)
+    end
+
+    local told = false
+    local function Look(data)
+      if WA.GetData(data.id) ~= data then return end      -- deleted or replaced meanwhile (the new one is still to be looked at)
+      looked[data.uid] = true
+      local ok, err = pcall(Engine.LookForList, data)
+      if not ok and not told then told = true; geterrorhandler()(err) end           -- (one it stumbles over costs the others nothing)
+    end
+
+    local Step
+    local function Wait(seconds)
+      if waits then return end
+      waits = true
+      local this = opening
+      C_Timer.After(seconds, function()
+        if this ~= opening then return end                -- the options were closed since
+        waits = false
+        Step()
+      end)
+    end
+    Step = function()
+      if not WA.IsOptionsOpen() or InCombatLockdown() then return end
+      if WA.IsImporting() then return Wait(CALM) end      -- its displays get their groups and names one by one
+      if next(rows) and (at >= #queue or GetTime() - drawn > DRAW) then      -- (in a frame of its own: a big group's row takes time)
+        Draw()
+        return Wait(0)
+      end
+      if at >= #queue then
+        if due > GetTime() then return Wait(due - GetTime()) end
+        Collect()
+        if #queue == 0 then return end
+      end
+      local start, n = Now(), 0
+      repeat
+        at, n = at + 1, n + 1
+        Look(queue[at])
+      until at >= #queue or n >= MOST or Now() - start > MS
+      Wait(0)
+    end
+
+    local function Forget()
+      opening, waits = opening + 1, false
+      looked, could, rows, queue, at, changed, due, drawn = {}, {}, {}, {}, 0, 0, 0, 0
+    end
+    local function Redraw(uid)
+      local up, n = Private.GetDataByUID(uid), 0
+      while up and up.uid and n < 50 do
+        rows[up.uid] = true
+        up, n = up.parent and WA.GetData(up.parent), n + 1
+      end
+      Wait(0)
+    end
+    -- WeakAuras pauses as the options open (the window shows a moment later) and resumes as they close
+    local pause, resume = Private.Pause, Private.Resume
+    function Private.Pause(...)
+      Forget()
+      Engine.redraw = Redraw
+      pause(...)
+      Wait(0)
+    end
+    function Private.Resume(...)
+      Forget()
+      Engine.redraw = nil
+      Engine.ForgetLooks()
+      return resume(...)
+    end
+    local function Again(_, _, _, data)
+      if not WA.IsOptionsOpen() then return end
+      local now = GetTime()
+      if due < now then changed = now end
+      due = math.min(now + CALM, changed + LATEST)
+      if type(data) == "table" then Changed(data) end
+      Wait(CALM)
+    end
+    Private.callbacks:RegisterCallback("Add", Again)
+    Private.callbacks:RegisterCallback("ForeverSecretCode", Again)         -- its custom code has just stopped on a secret value
+    Private.callbacks:RegisterCallback("ScanForLoads", function()
+      if WA.IsOptionsOpen() then Wait(0) end
+    end)
+  end
 end)

@@ -356,6 +356,11 @@ OPTIONS_HUNKS = {
         ('\t\tGameTooltip:SetText(frame.text:GetText() or "", 1, .82, 0, true)\n',
          '\t\tGameTooltip:SetText(frame.text:GetText() or "", 1, .82, 0, 1, true) -- Forever: alpha before wrap\n'),
     ],
+    # The list: a click on the engine's triangle or blue i opens the tab its text stands on (ForeverEngineAura.lua says which).
+    "M33kAurasOptions/AceGUI-Widgets/AceGUIWidget-M33kAurasDisplayButton.lua": [
+        ('          onClick = function()\n            M33kAuras.PickDisplay(warning.auraId, tabsForWarning[warning.key] or "information")\n',
+         '          onClick = function()\n            M33kAuras.PickDisplay(warning.auraId, warning.tab or tabsForWarning[warning.key] or "information") -- Forever: tab\n'),
+    ],
     "M33kAurasOptions/Cache.lua": [
         # (1) GetIcon asks IsSpellKnown for every name with more than one spell id (classic ranks). Only
         #     C_SpellBook.IsSpellKnown is documented on 1.60.1, and GetIcon is reached unprotected from
@@ -483,6 +488,12 @@ OPTIONS_HUNKS = {
 # Core addon. (Upstream's own Forever load-argument list, 4005346, replaced our BuildLoadArgs; the devtest
 # test_load_args.py checks it against the load prototype.)
 CORE_HUNKS = {
+    # The marks in the options' list: GetAllWarnings gives one message per severity, on a group's row the first child's. The engine
+    # puts its own together from all of them (ForeverEngineAura.lua).
+    "M33kAuras/AuraWarnings.lua": [
+        ("Private.AuraWarnings = {\n",
+         "Private.AuraWarnings = {\n  foreverAll = warnings, -- Forever: for the engine's marks on a group's row (ForeverEngineAura.lua)\n"),
+    ],
     "M33kAuras/Init.lua": [
         ("-- Forever: a native install with data has nothing to migrate from M33Auras/WeakAuras.\nif M33kAurasSaved.displays and next(M33kAurasSaved.displays) and not M33kAurasSaved.m33kMigrated then\n  M33kAurasSaved.m33kMigrated = true\nend\n",
          "-- Forever: nothing to migrate from. The M33Auras / WeakAuras settings-migration stubs are not shipped,\n-- and those folder names belong to other addons, which must never be loaded or disabled from here.\nM33kAurasSaved.m33kMigrated = true\nM33kAurasSaved.migrationDisabled = true\n"),
@@ -973,6 +984,11 @@ CHECKS = {
         "if not issecretvalue(total) then -- Forever: secret for everybody but you and your pet",
         'ret = ret .. "if castIsSecret then return false end\\n"',
         "init = \"extraUnit ~= '' and Private.ExecEnv.UnitIsUnit(unit, extraUnit)\", -- Forever"],
+    # what the engine reads there: one message per severity, by key, and the title and icon that go with it
+    "M33kAuras/AuraWarnings.lua": ["foreverAll = warnings, -- Forever", "    warnings[uid][key] = {\n      severity = severity,\n      message = message\n    }\n",
+        "    results[warning.severity] = {\n      icon = icons[warning.severity],\n"],
+    "M33kAurasOptions/AceGUI-Widgets/AceGUIWidget-M33kAurasDisplayButton.lua": ["warning.tab or tabsForWarning[warning.key]",
+        "local warnings = OptionsPrivate.Private.AuraWarnings.GetAllWarnings(uid)"],
     "M33kAuras/Init.lua": ["M33kAurasSaved.migrationDisabled = true"],
     "M33kAuras/Animations.lua": ['region.progressType == "static" and (hasanysecretvalues(region.value, region.total) or region.value < 0.01)'],
     "M33kAuras/SubRegionTypes/CircularProgressTexture.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
