@@ -32,7 +32,7 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverPowerHeader = { type = "header", order = base, name = T("Power (WoW: Forever)") }
     group.foreverPowerNote = {
       type = "description", order = base + 0.01, width = WA.doubleWidth, fontSize = "medium",
-      name = T("Resource values are secret to addons on Forever (your mana even out of combat). These options let the game compare them for you, so they also work in combat."),
+      name = T("The game keeps resources such as mana, rage and energy secret from addons, also out of combat. With these options the game compares them itself, so they work in combat too."),
     }
     group.foreverPowerHide = {
       type = "toggle", order = base + 0.02, width = WA.normalWidth,
@@ -59,7 +59,14 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverPowerColor = {
       type = "toggle", order = base + 0.03, width = WA.normalWidth,
       name = T("Colour below a threshold"),
-      desc = T("Colours the icon or the bar with the low colour while the resource is below the threshold. Applies to the display's own icon or bar texture (not to an engine-drawn aura icon, and not to a gradient bar)."),
+      desc = function()
+        local s = T("Colours the display's own icon or bar with the low colour while the resource is below the threshold (not a bar with a gradient).")
+        local plan = Engine.Classify(data)
+        if not plan then return s end
+        return s .. "\n\n" .. (plan.mode == "always"
+          and T("Here it colours only your icon while the aura is absent: the game draws the live one.")
+          or T("Here it does nothing: the game draws this display's aura, and the display's own icon or bar is hidden."))
+      end,
       get = function() return data.foreverPowerColor == true end,
       set = function(_, v) data.foreverPowerColor = v and true or false; redo() end,
       hidden = function() return data.regionType ~= "icon" and data.regionType ~= "aurabar" end,
@@ -110,7 +117,7 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverEngine = {
       type = "toggle", order = 100.3, width = WA.doubleWidth,
       name = T("Let the game engine draw this aura"),
-      desc = T("Aura triggers (spell names or Exact Spell IDs) on Player, Target, Focus, Pet or a Specific Unit (party1 to party4, raid1 to raid40), Buff or Debuff (not Both). One Missing trigger plus a Found trigger with Stack Count through 'Any Triggers' (Required for Activation) draws an icon shown while the aura is missing or its stacks match (e.g. Sunder Armor below 5). Several Aura triggers with 'All Triggers' (Required for Activation): drawn from the one 'Dynamic Information' names, else the first, as if it were the only one, and shown only while the auras of the others are there (Found) or missing (Missing), each on its own unit. On Party (you and party1 to party4: in a raid your own group of it), Smart Group (in a raid the whole raid; its Auto-Clone in a growing Dynamic Group your party) or Raid (the whole raid, nobody outside one): Unit Count '> 0' or '< 100%', or Auto-Clone (Show All Matches) per member who has it or, with Combine Matches Per Unit and Show Matches for 'Unaffected', who lacks it, or for 'All', every member with the aura or without it (Icons, Textures and Stop Motions in a Dynamic Group; its 'Aura(s) Found' conditions may change colour and desaturation, and alpha when the group groups by unit frame); conditions on stacks or the time left are not drawn there. Icons: Show On Found / Missing / Always, Found with 'Remaining Time', or one Missing trigger plus Found + 'Remaining Time' triggers through 'Any Triggers' (Required for Activation). Progress Bars and Progress Textures: Show On Found (circular textures too, whole or part circles). Textures: Show On Found or Missing. Stop Motions: Show On Found or Missing, Loop or Bounce. Models: Show On Found or Missing (a model file or display ID). Texts: plain text (Found or Missing; %n and %i of a single tracked spell), or text with the time left / total (%p, %t), the stacks (%s), time and stacks together ('%p (%s)': two texts of the game side by side, also as a sub-text of icons, bars and textures) or the name (%n) (Found). A Found trigger may also use 'Stack Count' (not !=), and Conditions on its Stacks may change colours, glow, texts and alpha, on a display with one Aura trigger (with 'All Triggers': on the one it is drawn from). Conditions on Remaining Duration (one time per display) may change the same, not together with Stack Count; in a Dynamic Group sorted by the time left, the first child's change every icon's colour and glow on its own. Other triggers may sit next to them. Start animations (Show On Found) and Finish animations (Show On Missing) of Icons, Textures and plain Texts are played by the game when the aura is put on, also in combat (auras with a duration only; not on a display shown from 2 or more stacks); in a Dynamic Group sorted by the time left, Icons play the Start all children share on every frame (not with 'Remaining Duration' conditions or a time-and-stacks text, so far); Main animations stay WeakAuras' own (not seen in a sorted row). Found Icons and Progress Bars draw their border with the aura, also packed or sorted in a Dynamic Group, and Missing Icons with the icon. The status line above says what applies. Off = the classic scanner, which is blind while auras are secret (combat)."),
+      desc = T("On: the game itself draws this display's aura, so it also works in combat, where addons cannot see most auras. EverAuras hands the display over whenever the game can draw it. The line above says whether it does, what is left out, and if not, why.\n\nOff: WeakAuras looks for the aura itself. That works out of combat only, apart from a few auras the game never hides.\n\nLeave it on, unless the line above names something you would rather keep. What the game can and cannot draw is listed in the README on github.com/Hackblarvest/EverAuras."),
       get = function() return data.foreverEngine ~= false end,
       -- A full (non-simple) re-add so BuffTrigger.Add re-classifies the trigger; the plain
       -- framework setter would only re-run the region modify and leave the trigger side stale.
@@ -131,7 +138,7 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverEngineRange = {
       type = "toggle", order = 100.4, width = WA.doubleWidth,
       name = T("Only while the spell is in range of the unit"),
-      desc = T("Hides the display unless the trigger's spell can reach the unit right now (C_Spell.IsSpellInRange: the spell's own minimum and maximum range, sampled 5x per second, also in combat). Hidden while there is no valid unit. The display's own alpha, conditions and animations still apply on top. The spell must be one you know that has a range; the status line above says when it is not."),
+      desc = T("Hides the display unless the trigger's spell can reach the unit right now, in combat too: by the spell's own minimum and maximum range. The spell must be one you know that has a range; the line above says when it is not."),
       get = function() return data.foreverEngineRange == true end,
       set = function(_, v)
         data.foreverEngineRange = v and true or false
@@ -143,7 +150,7 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverEngineRangeSpell = {
       type = "input", order = 100.5, width = WA.doubleWidth,
       name = T("Range check spell (blank = the trigger's spell)"),
-      desc = T("Name or id of the spell whose range is checked, for example Auto Shot for a hunter's 8-35 yd window. Blank uses the name of the lowest tracked spell id, i.e. the rank you know."),
+      desc = T("Name or ID of the spell whose range is checked, for example Auto Shot for a hunter's 8 to 35 yards. Blank: the spell the trigger tracks."),
       get = function() return data.foreverEngineRangeSpell or "" end,
       set = function(_, v)
         data.foreverEngineRangeSpell = strtrim(v or "")
@@ -155,7 +162,7 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverEngineSelfDebuff = {
       type = "toggle", order = 100.55, width = WA.doubleWidth,
       name = T("Match debuffs on you by their properties (approximation)"),
-      desc = T("Blizzard does not let addons pick debuffs on yourself by spell while auras are secret (in combat). With this on, EverAuras learns the debuff's fingerprint the first time it lands on you out of combat (its duration, dispel type and the flags Blizzard lets addons filter on) and the engine shows a debuff on you that matches all of it, e.g. Weakened Soul for a priest. 'Own Only' decides whether only debuffs you put on yourself count. A different debuff with exactly the same fingerprint would count too."),
+      desc = T("The game does not let addons pick a debuff on you by its spell, in combat or out. With this on, EverAuras learns what the debuff looks like the first time it lands on you out of combat (its duration, dispel type and the flags the game lets addons filter on), and the game shows a debuff on you that fits all of it, e.g. Weakened Soul for a priest. Another debuff that fits counts too, also out of combat. 'Own Only' decides whether only debuffs you put on yourself count.\n\nWith it off, WeakAuras tracks the debuff by its spell, but out of combat only."),
       get = function() return data.foreverEngineSelfDebuff == true end,
       set = function(_, v)
         data.foreverEngineSelfDebuff = v and true or false
@@ -174,7 +181,7 @@ table.insert(OptionsPrivate.registerRegions, function()
         if learned then return T("Longest duration in seconds (blank = the debuff's own: %s s)"):format(tostring(learned)) end
         return T("Longest duration in seconds (blank = the debuff's own, learned when it lands on you)")
       end,
-      desc = T("Debuffs on you that last longer than this are ignored. Blank: EverAuras uses the debuff's own duration (e.g. 15 s for Weakened Soul), learned with its fingerprint the first time it lands on you out of combat."),
+      desc = T("Debuffs on you that last longer than this are ignored. Blank: the debuff's own duration (e.g. 15 s for Weakened Soul), which EverAuras learns the first time it lands on you out of combat."),
       get = function() return data.foreverEngineSelfDebuffMax or "" end,
       set = function(_, v)
         data.foreverEngineSelfDebuffMax = strtrim(v or "")
@@ -194,7 +201,7 @@ table.insert(OptionsPrivate.registerRegions, function()
         if plan and plan.missingPart then
           return T("This display shows your icon while the aura is missing and the live aura while its stacks match. Choose where the glow is drawn.")
         end
-        return T("This display shows its icon both while the aura is missing and while it runs out. Choose where the glow is drawn: while the aura is missing it is WeakAuras' own glow type, animated; while it runs out it is a static glow that follows the icon.")
+        return T("This display shows its icon both while the aura is missing and while it runs out. Choose where the glow is drawn: while the aura is missing it is WeakAuras' own glow, animated; while it runs out it is animated too once EverAuras knows the aura's full duration, and static until then.")
       end,
       values = function()
         local plan = Engine.Classify and Engine.Classify(data)
