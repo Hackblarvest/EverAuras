@@ -427,26 +427,24 @@ do
     for ci, c in ipairs(conds) do
       local ch = type(c) == "table" and c.check or nil
       local e = { linked = c.linked and ci > 1, changes = {} }
+      -- (a list of checks the options kept from an 'All of' or 'Any of' picked before counts for nothing, as in WA)
       if type(ch) == "table" and ch.trigger == ti and ch.variable == "stacks" then
-        if ch.checks then
-          notes[#notes + 1] = T("a condition combines several checks; only single 'Stacks' checks are drawn by the engine")
+        local r, why = Engine.StackRange({ stacksOperator = ch.op, stacks = ch.value })
+        if r == nil then
+          notes[#notes + 1] = why
         else
-          local r, why = Engine.StackRange({ stacksOperator = ch.op, stacks = ch.value })
-          if r == nil then
-            notes[#notes + 1] = why
-          else
-            e.range = r or { always = true }
-            if r then cut(r.ge); cut(r.le and r.le + 1) end
-            for _, chg in ipairs(c.changes or {}) do
-              local p = type(chg) == "table" and Path(data, rt, chg.property, noBorder)
-              if p then
-                e.changes[#e.changes + 1] = { path = p, value = chg.value }
-              elseif type(chg) == "table" and chg.property then
-                notes[#notes + 1] = T("a Stacks condition changes '%s', which the engine cannot vary"):format(tostring(chg.property))
-              end
+          e.range = r or { always = true }
+          if r then cut(r.ge); cut(r.le and r.le + 1) end
+          for _, chg in ipairs(c.changes or {}) do
+            local p = type(chg) == "table" and Path(data, rt, chg.property, noBorder)
+            if p then
+              e.changes[#e.changes + 1] = { path = p, value = chg.value }
+            else
+              local what = Engine.LookName(data, chg)
+              if what then notes[#notes + 1] = T("a Stacks condition changes '%s', which the engine cannot vary"):format(what) end
             end
-            if #e.changes > 0 then used[ci] = true; any = true end
           end
+          if #e.changes > 0 then used[ci] = true; any = true end
         end
       end
       entries[ci] = e
@@ -513,10 +511,9 @@ do
       local e = { linked = c.linked and ci > 1, changes = {} }
       if type(ch) == "table" and ch.trigger == ti and ch.variable == "expirationTime" then
         local v = tonumber(ch.value)
-        if ch.checks then
-          notes[#notes + 1] = T("a condition combines several checks; only single 'Remaining Duration' checks are drawn by the engine")
-        elseif not TIME_SIDE[ch.op] or not v or v <= 0 then
-          notes[#notes + 1] = T("'Remaining Duration' %s %s cannot be drawn by the engine (use <= or >= and a time above 0)"):format(tostring(ch.op), tostring(ch.value))
+        if not TIME_SIDE[ch.op] or not v or v <= 0 then
+          notes[#notes + 1] = T("'Remaining Duration' %s %s cannot be drawn by the engine (use <= or >= and a time above 0)"):format(
+            ch.op == "==" and "=" or ch.op == "~=" and "!=" or tostring(ch.op), tostring(ch.value))
         elseif x and v ~= x then
           notes[#notes + 1] = T("'Remaining Duration' at %s s is not drawn: the engine draws one time per display (%s s)"):format(tostring(v), tostring(x))
         else
@@ -526,8 +523,9 @@ do
             local p = type(chg) == "table" and Path(data, rt, chg.property, noBorder)
             if p then
               e.changes[#e.changes + 1] = { path = p, value = chg.value }
-            elseif type(chg) == "table" and chg.property then
-              notes[#notes + 1] = T("a 'Remaining Duration' condition changes '%s', which the engine cannot vary"):format(tostring(chg.property))
+            else
+              local what = Engine.LookName(data, chg)
+              if what then notes[#notes + 1] = T("a 'Remaining Duration' condition changes '%s', which the engine cannot vary"):format(what) end
             end
           end
           if #e.changes > 0 then used[ci] = true end
@@ -610,9 +608,13 @@ do
   function Engine.BuffedLooks(data, ti, rt, frame)
     local conds = type(data.conditions) == "table" and data.conditions or {}
     local entries, kinds, chain = {}, {}, 0
+    -- several checks in one ('All of', 'Any of'); a list the options kept on a single check counts for nothing, as in WA
+    local function combined(ch)
+      return type(ch.checks) == "table" and (ch.variable == nil or ch.variable == "AND" or ch.variable == "OR")
+    end
     local function buffed(ch)
       if type(ch) ~= "table" then return false end
-      if type(ch.checks) == "table" then
+      if combined(ch) then
         for _, sc in ipairs(ch.checks) do if buffed(sc) then return true end end
         return false
       end
@@ -627,7 +629,7 @@ do
       if not (type(c) == "table" and c.linked and ci > 1) then chain = chain + 1 end
       local ch = type(c) == "table" and c.check or nil
       if buffed(ch) then
-        if type(ch.checks) == "table" then
+        if combined(ch) then
           return nil, T("a condition combines 'Aura(s) Found' with other checks, which the engine cannot draw per member")
         end
         local e = { chain = chain, on = (ch.value == 1 or ch.value == true), changes = {} }
@@ -638,7 +640,7 @@ do
           elseif p == "alpha" or (BUFFED_PROPS[rt] and BUFFED_PROPS[rt][p]) then
             e.changes[#e.changes + 1] = { path = { p }, value = chg.value }
           elseif p ~= nil then
-            return nil, T("an 'Aura(s) Found' condition changes '%s'; per member the engine draws changes of colour and desaturation (and of alpha on unit frames)"):format(tostring(p))
+            return nil, T("an 'Aura(s) Found' condition changes '%s'; per member the engine draws changes of colour and desaturation (and of alpha on unit frames)"):format(Engine.PropName(data, p) or tostring(p))
           end
         end
         entries[#entries + 1] = e
@@ -1627,7 +1629,7 @@ end
 local FOUND_ONLY = { aurabar = true, progresstexture = true }
 
 -- A Progress Texture follows the aura's own duration: progress source Automatic, or the Aura
--- trigger's duration, and no adjusted minimum / maximum.
+-- trigger's duration, and no minimum / maximum set (a box ticked without a value sets none: Engine.ProgressLimits).
 local function IsCircular(data)
   local o = data.orientation or "VERTICAL"
   return o == "CLOCKWISE" or o == "ANTICLOCKWISE"
@@ -1640,16 +1642,14 @@ local function TextureFollowsAura(data, no)
       no(T("circular Progress Textures need a texture file, not an atlas"))
     end
   end
-  if data.useAdjustededMin or data.useAdjustededMax then
-    no(T("the Progress Texture uses an adjusted minimum or maximum progress"))
+  if #Engine.ProgressLimits(data) > 0 then
+    no(T("it uses 'Set Minimum Progress' or 'Set Maximum Progress' (Progress Settings on the Display tab); untick them to have it drawn in combat"))
   end
-  local ps = type(data.progressSource) == "table" and data.progressSource or nil
-  local src = ps and ps[1] or -1
-  if src ~= -1 then
-    local t = type(src) == "number" and type(data.triggers) == "table" and data.triggers[src]
-    t = t and t.trigger
-    if not (t and t.type == "aura2" and ps[2] == "expirationTime" and src == (Engine.DrawnTrigger(data) or src)) then
-      no(T("the Progress Texture's progress source is not the aura's duration") .. Engine.DrawnHint(data, src))
+  local src, what = Engine.ProgressFrom(data, data.progressSource)
+  if src then
+    local t = src > 0 and data.triggers[src].trigger
+    if not (t and t.type == "aura2" and what == "expirationTime" and src == (Engine.DrawnTrigger(data) or src)) then
+      no(T("its 'Progress Source' is not the aura's time; pick 'Automatic'") .. Engine.DrawnHint(data, src))
     end
   end
 end
@@ -3457,6 +3457,805 @@ function Engine.FetchNote(data, engine)
     out[#out + 1] = T("|cffff9933Note:|r 'Fetch Raid Mark Information' gives nothing, with or without the engine: this version of WeakAuras looks up no raid marks, so %raidMark stays empty in your texts.")
   end
   return #out > 0 and table.concat(out, "\n\n") or nil
+end
+
+---------------------------------------------------------------------------- what conditions do on a display the game draws
+-- The Display tab's notes on a display the engine draws: what its conditions do there (Engine.ConditionNotes) and which of
+-- its settings the engine does not use (Engine.SettingNotes). A note: { text = the paragraph, short = the same for one line
+-- in chat, part = true where something the display would show in combat is not seen }. They read saved data only, so they
+-- answer in combat, with the options shut and for a display that is not loaded.
+do
+  -- the checks WeakAuras offers on an Aura trigger (GetTriggerConditions in BuffTrigger2.lua and M33kAuras.lua), by the names
+  -- the Conditions tab gives them
+  local CHECKS = {
+    show = "Active", activationTime = "Since Active", buffed = "Aura(s) Found", name = "Name", matchCount = "Total Match Count",
+    unitCount = "Affected Unit Count", maxUnitCount = "Total Unit Count", stacks = "Stacks", expirationTime = "Remaining Duration",
+    duration = "Total Duration", spellId = "Spell Id", debuffClass = "Debuff Type", matchCountPerUnit = "Match Count per Unit",
+    totalStacks = "Total Stacks", unitCaster = "Caster Unit", nameCaster = "Casters Name/Realm", initialTime = "Since Apply",
+    refreshTime = "Since Apply/Refresh", stackGainTime = "Since Stack Gain", stackLostTime = "Since Stack Lost",
+    tooltip1 = "Tooltip Value 1", tooltip2 = "Tooltip Value 2", tooltip3 = "Tooltip Value 3", tooltip4 = "Tooltip Value 4",
+  }
+  local WORDS = { debuffClass = true, unitCaster = true, nameCaster = true }   -- compared with words, the others with a number
+  -- what WeakAuras' state of an Aura trigger the game draws says, whatever the aura does (UpdateDelegatedState in
+  -- engine_hunks.py): shown, not found, 0 matches, 1 unit of 1, the trigger's own spell by name, and no more of the aura
+  local CONSTANT = { matchCount = 0, unitCount = 1, maxUnitCount = 1 }
+  local COMPARE = {
+    ["=="] = function(a, b) return a == b end, ["~="] = function(a, b) return a ~= b end,
+    [">"] = function(a, b) return a > b end, ["<"] = function(a, b) return a < b end,
+    [">="] = function(a, b) return a >= b end, ["<="] = function(a, b) return a <= b end,
+  }
+
+  local function Trigger(data, i)
+    local tr = type(data) == "table" and type(data.triggers) == "table" and data.triggers[i]
+    return type(tr) == "table" and type(tr.trigger) == "table" and tr.trigger or nil
+  end
+
+  -- how many spells an Aura trigger names (0: any aura counts)
+  local function Spells(t)
+    local n = 0
+    for _, v in ipairs(t.useName and type(t.auranames) == "table" and t.auranames or {}) do if Trim(v) ~= "" then n = n + 1 end end
+    for _, v in ipairs(t.useExactSpellId and type(t.auraspellids) == "table" and t.auraspellids or {}) do
+      if tonumber(v) then n = n + 1 end
+    end
+    return n
+  end
+
+  -- how many Aura triggers of a display can show it each on its own (1 with 'All Triggers'), and whether WeakAuras finds
+  -- every one of them active whenever it shows the display: they watch one unit, so only 'Show If Unit Does Not Exist' on
+  -- some of them makes a difference
+  local function AuraTriggers(data)
+    local trs = type(data) == "table" and type(data.triggers) == "table" and data.triggers or {}
+    local n, first, agree = 0, nil, true
+    for _, tr in ipairs(trs) do
+      local t = type(tr) == "table" and tr.trigger
+      if type(t) == "table" and t.type == "aura2" then
+        n = n + 1
+        if n == 1 then first = t.unitExists and true or false elseif (t.unitExists and true or false) ~= first then agree = false end
+      end
+    end
+    if (trs.disjunctive or "all") == "all" then return math.min(n, 1), true end
+    return n, agree
+  end
+
+  -- the name in that state: the first of the trigger's spells the game knows (BuffTrigger2.lua GetNameAndIconSimple); false
+  -- for a trigger that names none, nil when it cannot be told now
+  function Engine.StateName(data, i)
+    local t = Trigger(data, i)
+    if not t then return nil end
+    if Spells(t) == 0 then return false end
+    local sys = type(Private.triggerTypes) == "table" and Private.triggerTypes.aura2
+    local ok, name = pcall(type(sys) == "table" and sys.GetNameAndIconSimple or nil, data, i)
+    if not ok then return nil end
+    if issecretvalue(name) then return "" end
+    return type(name) == "string" and name or nil
+  end
+
+  -- 'Aura(s) Found' is offered on Show On: Always and on a group trigger's clones per member (BuffTrigger2.lua
+  -- GetTriggerConditions); a check on it left over on another trigger finds nothing, in WeakAuras either
+  local function OffersFound(t)
+    if Engine.IsGroupTrigger(t) then return (t.showClones and t.unit ~= "multi" and t.combinePerUnit) and true or false end
+    return t.matchesShowOn == "showAlways"
+  end
+
+  -- What a check on Aura trigger ch.trigger finds on a display the game draws: "always", "never", or "may" where it can
+  -- change; nil where WeakAuras builds no test of it (half set up, or a check this trigger does not have; Conditions.lua
+  -- CreateTestForCondition). 'Since Active' counts from when WeakAuras shows the display, so it does come true.
+  function Engine.AuraCheck(data, ch)
+    local v, val, t = ch.variable, ch.value, Trigger(data, ch.trigger)
+    if not CHECKS[v] or val == nil or val == false then return nil end
+    local function is(on) return on and "always" or "never" end
+    if v == "show" then
+      if not (t and select(2, AuraTriggers(data))) then return "may" end
+      return is(val == 1)
+    elseif v == "buffed" then
+      if not t then return "may" end
+      if not OffersFound(t) then return nil end
+      return is(val ~= 1)
+    elseif v == "name" then
+      local name = Engine.StateName(data, ch.trigger)
+      if type(val) ~= "string" then return nil end
+      if name == false then return "never" end
+      if name == nil then return "may" end
+      if ch.op == "==" then return is(name == val) end
+      if ch.op == "find('%s')" then return is(name:find(val, 1, true) ~= nil) end
+      if ch.op == "match('%s')" then
+        local ok, hit = pcall(string.match, name, val)
+        return is(ok and hit ~= nil)
+      end
+      return nil
+    end
+    if not (WORDS[v] or tonumber(val)) or not (ch.op or v == "nameCaster") then return nil end
+    if v == "activationTime" then return "may" end
+    if CONSTANT[v] then return COMPARE[ch.op] and is(COMPARE[ch.op](CONSTANT[v], tonumber(val))) or nil end
+    return "never"
+  end
+
+  -- When WeakAuras finds a condition's check true on a display the game draws: "always" while it shows the display, "never",
+  -- or "may"; nil where it builds no test. All of / Any of go by the checks that have a test, as in WeakAuras; a list of
+  -- checks left over on a single check (the options keep it) counts for nothing. aura: plan.auraTriggers.
+  function Engine.CheckTrue(data, ch, aura)
+    if type(ch) ~= "table" then return nil end
+    if ch.variable == "AND" or ch.variable == "OR" then
+      local decides, r = ch.variable == "AND" and "never" or "always", nil
+      for _, sc in ipairs(type(ch.checks) == "table" and ch.checks or {}) do
+        local s = Engine.CheckTrue(data, sc, aura)
+        if s == decides then return s end
+        if s then r = (r == nil or r == s) and s or "may" end
+      end
+      return r
+    end
+    if ch.trigger == nil or ch.variable == nil then return nil end
+    if aura[ch.trigger] then return Engine.AuraCheck(data, ch) end
+    if ch.variable == "alwaystrue" then return "always" end
+    if ch.value == nil or ch.value == false or (ch.variable == "customcheck" and ch.value == "") then return nil end
+    return "may"
+  end
+
+  -- the changes of a condition that do something instead of changing the look (RegionPrototype.lua AddProperties), by the
+  -- names the Conditions tab gives them
+  Engine.COND_ACTIONS = { sound = "Sound", chat = "Chat Message", customcode = "Run Custom Code", glowexternal = "Glow External Element" }
+  -- whether such a change is set up to do something
+  local function Acts(p, v)
+    if type(v) ~= "table" then return false end
+    if p == "sound" then return v.sound_type ~= "Stop" and v.sound ~= nil and v.sound ~= "" end
+    if p == "chat" then return (type(v.message) == "string" and v.message ~= "") or (type(v.custom) == "string" and v.custom ~= "") end
+    if p == "customcode" then return type(v.custom) == "string" and v.custom ~= "" end
+    return v.glow_action == "show"
+  end
+
+  -- a name out of WeakAuras' option lists as plain words: without icons and colour codes
+  local function Bare(s)
+    return Trim((tostring(s):gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|", "")))
+  end
+  -- a setting's name in those lists ("Color", { "Icon", "Color" }), or its key
+  local function Words(p, key)
+    local words = {}
+    for _, v in ipairs(type(p.display) == "table" and p.display or { p.display }) do
+      if type(v) == "string" then words[#words + 1] = Bare(v) end
+    end
+    return #words > 0 and table.concat(words, ": ") or key
+  end
+  -- What a condition changes as the Conditions tab names it ('Color', 'Text 2: Color'); nil for a setting this display does
+  -- not have, which WeakAuras passes over too. Where WeakAuras cannot say, the setting's own key. By Private.GetProperties
+  -- (Conditions.lua), asked once per display type, as it copies the whole list each time; a sub-element's from its type's own
+  -- list, with its number among the sub-elements of its type.
+  local names = {}
+  function Engine.PropName(data, key)
+    if type(key) ~= "string" then return nil end
+    local i, sub = key:match("^sub%.(%d+)%.(.+)$")
+    if i then
+      local subs = type(data.subRegions) == "table" and data.subRegions or {}
+      local s = subs[tonumber(i)]
+      if type(s) ~= "table" then return nil end
+      local kind = Private.subRegionTypes[s.type]
+      if type(kind) ~= "table" or not kind.displayName then return key end
+      local props = kind.properties
+      if type(props) == "function" then local ok, r = pcall(props, data, s); props = ok and r end
+      if type(props) ~= "table" or type(props[sub]) ~= "table" then return nil end
+      local n = 0
+      for k = 1, tonumber(i) do if type(subs[k]) == "table" and subs[k].type == s.type then n = n + 1 end end
+      return ("%s %d: %s"):format(Bare(kind.displayName), n, Words(props[sub], sub))
+    end
+    local list = names[data.regionType]
+    if not list then
+      local ok, props = pcall(function() return Private.GetProperties(data) end)
+      if not ok or type(props) ~= "table" then return key end
+      list = {}
+      for k, p in pairs(props) do if type(p) == "table" and not tostring(k):find("^sub%.") then list[k] = Words(p, k) end end
+      names[data.regionType or ""] = list
+    end
+    return list[key]
+  end
+  -- a condition's change of the look by that name; nil for an action, and for a setting the display does not have
+  function Engine.LookName(data, chg)
+    local p = type(chg) == "table" and chg.property
+    if type(p) ~= "string" or Engine.COND_ACTIONS[p] then return nil end
+    return Engine.PropName(data, p)
+  end
+
+  -- "'a'", "'a' and 'b'", "'a', 'b' and 'c'"
+  local function Join(list, last)
+    if #list < 2 then return list[1] or "" end
+    return table.concat(list, ", ", 1, #list - 1) .. (last or T(" and ")) .. list[#list]
+  end
+  local function Add(list, name)
+    local s = "'" .. name .. "'"
+    for _, v in ipairs(list) do if v == s then return end end
+    list[#list + 1] = s
+  end
+  local function Same(a, b)
+    if type(a) == "table" and type(b) == "table" then
+      for i = 1, 4 do if a[i] ~= b[i] then return false end end
+      return true
+    end
+    return (a or false) == (b or false)
+  end
+
+  -- Where the game draws a display: "own" (its own place), "row" (a place per group member in a Dynamic Group), "frame" (on
+  -- the members' unit frames), "packed" or "sorted" (a Dynamic Group's row of the game's: Dyn.PackPlan, Dyn.SortPlan)
+  local function Place(data, plan)
+    if plan.group then
+      local l = Engine.CopyLayout(data, plan)
+      return l == "stack" and "own" or l
+    end
+    local gp = Engine.DynRowPlan(data)
+    for _, id in ipairs(gp and gp.ids or {}) do if id == data.id then return gp.sorted and "sorted" or "packed" end end
+    return "own"
+  end
+
+  -- Which change of WeakAuras' own condition still shows on what the game draws: the engine's frames hang in WeakAuras' own
+  -- (its region), so they take its alpha, size and place, and nothing else of its look. Not in a packed row, which gives
+  -- them their place and size, nor in a sorted row or on unit frames, where they hang elsewhere; in a row of members each
+  -- copy keeps its size, but a Progress Bar's, which lie on WeakAuras' own bar. A Model's alpha is set on WeakAuras' own
+  -- model (Model.lua SetAlpha). The icon shown for the time left only is a text of fixed size.
+  local REACH = { alpha = "alpha", alphaFromBoolean = "alpha", width = "size", height = "size", xOffsetRelative = "place", yOffsetRelative = "place" }
+  local function Reaches(what, data, plan, place)
+    if place == "sorted" or place == "frame" then return false end
+    if what == "alpha" then return data.regionType ~= "model" end
+    if what == "place" then return place ~= "packed" end
+    return (place == "own" or (place == "row" and data.regionType == "aurabar")) and not (plan.parts and not plan.parts.found)
+  end
+
+  -- what a setting needs to show anything in WeakAuras, besides itself (false: nothing here shows it)
+  local NEEDS = {
+    icon = { inverse = "cooldown", cooldownSwipe = "cooldown", cooldownEdge = "cooldown", cooldownTextDisabled = "cooldown",
+             progressSource = "cooldown", adjustedMin = "cooldown", adjustedMax = "cooldown" },
+    aurabar = { barColor2 = "enableGradient", gradientOrientation = "enableGradient", icon_color = "icon", desaturate = "icon",
+                desaturationFromBoolean = "icon", iconSource = "icon", displayIcon = "icon", sparkColor = false, sparkHeight = false,
+                sparkWidth = false },
+    stopmotion = { progressSource = false, adjustedMin = false, adjustedMax = false },
+  }
+
+  -- what the game writes of a display's sub-texts (Engine.SubTextRoles), and the one its name text takes; nothing of data
+  -- those cannot read
+  local function Writes(data, live)
+    local ok, roles = pcall(Engine.SubTextRoles, data)
+    if not ok then return {}, nil end
+    return roles, live and data.regionType ~= "icon" and Engine.NameTextIndex(data) or nil
+  end
+
+  -- the trigger WeakAuras takes a display's icon, name, time and stacks from: the one picked under 'Dynamic Information', else
+  -- the first (the first active one, and all of them are active while the game may draw the display)
+  local function InfoTrigger(data)
+    local picked = type(data.triggers) == "table" and data.triggers.activeTriggerMode
+    return picked and Trigger(data, picked) and picked or 1
+  end
+  -- whether a text has the time or the stacks (%p, %t, %s) of one of these triggers: by its number ("%2.p"), without one that of
+  -- InfoTrigger
+  local function Takes(data, text, triggers)
+    for sym in tostring(text or ""):gsub("%%%%", ""):gmatch("%%{?([%w%.]+)") do
+      local n, key = sym:match("^(%d+)%.(.+)$")
+      key = key or sym
+      if (key == "p" or key == "t" or key == "s") and triggers[tonumber(n) or InfoTrigger(data)] then return true end
+    end
+    return false
+  end
+
+  -- whether the game would draw a text that is off, were it on on the Display tab and left alone by the conditions
+  local function DrawnIfOn(data, i, plan)
+    if plan.group then return false end
+    local on = setmetatable({ text_visible = true }, { __index = data.subRegions[i] })
+    local ok, text = pcall(Engine.PlainSubText, setmetatable({ conditions = {} }, { __index = data }), i, on, plan, plan.mode == "missing" and "clip" or "slot")
+    return ok and text ~= nil
+  end
+
+  -- What the display's conditions do while the game draws it: an array of notes. WeakAuras checks them itself, on its own
+  -- frames, so a look they change is not seen on what the game draws; and of the aura it knows nothing there. The ones the
+  -- engine draws as looks are not noted (plan.lookConds, and on Auto-Clone 'All' the ones on 'Aura(s) Found').
+  function Engine.ConditionNotes(data, plan)
+    local out = {}
+    if type(data) ~= "table" or type(plan) ~= "table" then return out end
+    local function note(text, short, part)
+      if #short > 250 then short = T("some of its conditions do not work on a display the game draws") end
+      out[#out + 1] = { text = text, short = short, part = part and true or nil }
+    end
+    for _, n in ipairs(plan.lookNotes or {}) do note(T("|cffff9933Note:|r %s."):format(n), Bare(n), true) end
+    local conds = type(data.conditions) == "table" and data.conditions or {}
+    if #conds == 0 then return out end
+
+    local rt, aura, parts = data.regionType, plan.auraTriggers or { [1] = true }, plan.parts
+    local always = plan.mode == "always"
+    local live = always or plan.mode == "active" or (parts ~= nil and parts.found ~= nil)
+    local place = Place(data, plan)
+    local several = AuraTriggers(data) > 1
+    local subs = type(data.subRegions) == "table" and data.subRegions or {}
+    local roles, nameAt = Writes(data, live)
+    local glowAt
+    for i, sub in ipairs(subs) do if type(sub) == "table" and sub.type == "subglow" and sub.glow then glowAt = glowAt or i end end
+    -- the trigger whose stacks and time left the engine can draw as looks
+    local drawn = plan.mode == "active" and not plan.group and (plan.drawn or nil)
+    if plan.mode == "active" and not plan.group and not drawn then
+      for i in pairs(aura) do
+        local t = Trigger(data, i)
+        if t and t.matchesShowOn ~= "showOnMissing" and (not drawn or i < drawn) then drawn = i end
+      end
+    end
+    local function Turned(p)                            -- a condition sets it too
+      for _, c in ipairs(conds) do
+        for _, chg in ipairs(type(c) == "table" and type(c.changes) == "table" and c.changes or {}) do
+          if type(chg) == "table" and chg.property == p and chg.value then return true end
+        end
+      end
+      return false
+    end
+
+    -- What a change comes to: "lost" (the game's drawing does not show it), "seen" (it does), "own" (on an element that
+    -- stays WeakAuras' own), "glow" or "label" (WeakAuras' own glow or text, off on the Display tab, switched on), "text" or
+    -- "words" (on Show On: Always, a text the game writes, which has nothing to write while the aura is absent; words: other
+    -- ones in its place), "act" (an action); nil: nothing here, in WeakAuras either, or another note says it. Then its name
+    -- (a label's words, and whether the game would draw it were it on).
+    local function What(chg)
+      local p = type(chg) == "table" and type(chg.property) == "string" and chg.property or nil
+      if not p then return nil end
+      if Engine.COND_ACTIONS[p] then return Acts(p, chg.value) and "act" or nil, T(Engine.COND_ACTIONS[p]) end
+      local name = Engine.PropName(data, p)
+      if not name then return nil end
+      local i, key = p:match("^sub%.(%d+)%.(.+)$")
+      if not i then
+        if REACH[p] then
+          if Same(data[p] or (REACH[p] == "place" and 0 or nil), chg.value) then return nil end
+          -- (missing or about to run out: the icon for the absent aura takes a new size, only the one for the time left does not)
+          local half = REACH[p] == "size" and place == "own" and parts ~= nil and parts.missing ~= nil
+          return (half or Reaches(REACH[p], data, plan, place)) and "seen" or "lost", name
+        end
+        local need = NEEDS[rt] and NEEDS[rt][p]
+        if need == false or (need and not (data[need] or Turned(need))) or (need == "cooldown" and not live) then return nil end
+        if p:find("^overlays%.") or (p == "displayIcon" and data.iconSource ~= 0 and not Turned("iconSource"))
+           or (rt == "stopmotion" and data.hideBackground and p:lower():find("background", 1, true))
+           or (rt == "aurabar" and ((p == "texture" and data.textureSource == "Picker" and not Turned("textureSource"))
+                                    or (p == "textureInput" and data.textureSource ~= "Picker" and not Turned("textureSource"))))
+           or Same(data[p], chg.value) then
+          return nil
+        end
+        return "lost", name
+      end
+      i = tonumber(i)
+      local sub = subs[i]
+      if type(sub) ~= "table" then return nil end
+      if sub.type == "subglow" then
+        if always then return "own", name end
+        if sub.glow then return i == glowAt and not Same(sub[key], chg.value) and "lost" or nil, name end
+        if key ~= "glow" or not chg.value then return nil end
+        return place == "frame" and "lost" or "glow", name
+      elseif sub.type == "subtext" then
+        local role = roles[i]
+        if role or i == nameAt then
+          -- the game writes it, or it is hidden (Engine.SubTextNotes says so)
+          if role == "time" or role == "stacks" or Same(sub[key], chg.value) then return nil end
+          local words = key == "text_text" and Trim(tostring(chg.value or "")) ~= ""
+          if always then return words and "words" or "text", name end
+          if live or (parts and role == "p" and Trim(sub.text_text) == "%p") then return "lost", name end
+          -- without the aura it has nothing to write, in WeakAuras either, unless the condition gives it other words
+          return words and "lost" or nil, name
+        end
+        if sub.text_visible == false then
+          if key ~= "text_visible" or not chg.value then return nil end
+          if Takes(data, sub.text_text, aura) then return always and "text" or live and "lost" or nil, name end
+          local words = Trim(tostring(sub.text_text or "")):gsub("|", "||")
+          if words == "" then return nil end
+          if not always and place ~= "frame" then return "label", words, DrawnIfOn(data, i, plan) end
+        end
+      elseif sub.type == "subborder" then
+        if not always then
+          -- an Icon's and a bar's border that a condition changes stays WeakAuras' own, but not in a row of the game's or
+          -- on unit frames; the other types show none
+          if (rt ~= "icon" and rt ~= "aurabar") or parts then return nil end
+          if place == "packed" or place == "sorted" then return sub.border_visible ~= false and "lost" or nil, name end
+        end
+      end
+      return place == "frame" and "lost" or "own", name
+    end
+
+    -- looks not seen: by other checks, by the Aura trigger's own (and which); texts, words: on Show On: Always
+    local lost, lostAura, lostBy, words = { texts = {} }, { texts = {} }, {}, {}
+    local function Lose(list, names)
+      for _, n in ipairs(names.lost or {}) do Add(list, n:sub(2, -2)) end
+      for _, k in ipairs({ "text", "words" }) do for _, n in ipairs(names[k] or {}) do Add(list.texts, n:sub(2, -2)) end end
+    end
+    local blind, consts, blindPart, constPart = {}, {}, false, false
+    local combos, never = {}, { stacks = {}, expirationTime = {} }
+    local found, foundPart, foundLook, foundStays, active, activePart, since, sincePart, glow, acts, hint
+    local labels, labelsOn = {}, true                   -- texts a condition switches on; the game would draw all of them
+    local activeUnit                                    -- 'Active' goes by the unit: not every trigger shows without it
+    local before = false                                -- one before it in its Else If chain is always true
+    for ci, c in ipairs(conds) do
+      if type(c) == "table" then
+        if not (c.linked and ci > 1) then before = false end
+        local r = not before and Engine.CheckTrue(data, c.check, aura) or nil
+        if r == "always" then before = true end
+        local kinds, names, any, look = {}, {}, false, false
+        for _, chg in ipairs(type(c.changes) == "table" and c.changes or {}) do
+          local k, name, drawnIfOn = What(chg)
+          if k then
+            if k == "label" and not drawnIfOn then names.off = true end
+            kinds[k], any, look = true, true, look or k ~= "act"
+            names[k] = names[k] or {}
+            Add(names[k], name)
+          end
+        end
+        if r and any then
+          local f = { by = {} }
+          local function single(ch, combined)
+            if ch.trigger == nil or ch.variable == nil then return end
+            if not aura[ch.trigger] then f.other = f.other or Engine.CheckTrue(data, ch, aura) ~= nil; return end
+            local s, v, t = Engine.AuraCheck(data, ch), ch.variable, Trigger(data, ch.trigger)
+            if not (s and t) then return end
+            local group = Engine.IsGroupTrigger(t)
+            local missing = not group and t.matchesShowOn == "showOnMissing"
+                            or group and t.showClones and t.combinePerUnit and t.perUnitMode == "unaffected"
+            local pattern = plan.group and plan.group.pattern
+            if v == "show" then
+              f.active, f.inactive, f.unit = true, f.inactive or s == "never", f.unit or s == "may"
+              f.by[#f.by + 1] = T(CHECKS[v])
+            elseif v == "activationTime" then
+              f.since = true
+              f.by[#f.by + 1] = T(CHECKS[v])
+            elseif v == "buffed" and not group then
+              if s == "never" then f.yes = true else f.no = true end
+            elseif CONSTANT[v] or (v == "name" and Spells(t) > 0) then
+              -- another value than WeakAuras would find, left to read the aura itself?
+              local other = group
+              if v == "matchCount" then other = not missing
+              elseif v == "unitCount" then other = group or missing or always
+              elseif v == "name" then other = not missing and Spells(t) > 1 end
+              if other then
+                f.const = true
+                Add(consts, T(CHECKS[v]))
+                constPart = constPart or look
+              else f.by[#f.by + 1] = T(CHECKS[v]) end
+            elseif v == "buffed" and pattern == "lacks" then
+              f.by[#f.by + 1] = T(CHECKS[v])                                 -- 'False' for every one of them, in WeakAuras too
+            elseif missing or v:find("^tooltip") or (v == "buffed" and pattern == "all") then
+              -- in WeakAuras nothing either (a Missing display has no aura to read), or drawn per member (Auto-Clone 'All'),
+              -- or said with the Fetch options (Engine.FetchNote)
+              f.silent = true
+            elseif ch.trigger == drawn and not parts and (v == "stacks" or v == "expirationTime") then
+              f.silent = true
+              if combined and look then combos[v] = true end                 -- (a single one: plan.looks or plan.lookNotes)
+              if r == "never" then for _, n in ipairs(names.act or {}) do Add(never[v], n:sub(2, -2)) end end
+            elseif plan.group and not combined and look and (v == "stacks" or v == "expirationTime") and #(plan.lookNotes or {}) > 0 then
+              f.silent = true                                                 -- plan.lookNotes
+            else
+              Add(blind, T(CHECKS[v]))
+              blindPart = blindPart or look
+              if v == "stacks" or v == "expirationTime" then
+                hint = hint or ((plan.ands and drawn and ch.trigger ~= drawn) and "drawn") or (not plan.group and plan.mode ~= "active" and "found") or nil
+              end
+            end
+          end
+          local function each(ch, combined)
+            if type(ch) ~= "table" then return end
+            if ch.variable == "AND" or ch.variable == "OR" then
+              for _, sc in ipairs(type(ch.checks) == "table" and ch.checks or {}) do each(sc, true) end
+            else single(ch, combined) end
+          end
+          each(c.check, false)
+          local on = r ~= "never"                              -- (the ones the engine draws as looks: never, WeakAuras has no stacks)
+          if f.yes then
+            found, foundPart, foundLook = true, foundPart or look, foundLook or kinds.lost
+          elseif f.no and on and (kinds.seen or kinds.own) then
+            found, foundPart, foundStays = true, true, true
+          end
+          if f.active and several and ((on and (kinds.seen or kinds.own or kinds.glow or kinds.label or kinds.act)) or (f.inactive and r == "never")) then
+            active, activePart, activeUnit = true, activePart or look, activeUnit or f.unit
+          end
+          if f.since and on and not always then since, sincePart = true, sincePart or look end
+          if on then
+            if f.no then                                         -- on your icon while the aura is absent: as it should be
+              for _, n in ipairs(names.words or {}) do Add(words, n:sub(2, -2)) end
+            elseif (kinds.lost or kinds.text or kinds.words) and f.other then
+              Lose(lost, names)
+            elseif (kinds.lost or kinds.text or kinds.words) and not (f.const or f.silent) then
+              Lose(lostAura, names)
+              for _, n in ipairs(f.by) do Add(lostBy, n) end
+              if f.since or (f.active and several) then lostBy.free = true end
+            end
+            local rest = plan.missingPart and not plan.stacks          -- one of its two triggers always shows it
+            if kinds.glow and not rest then glow = true end
+            if kinds.label and not rest then
+              for _, n in ipairs(names.label) do Add(labels, n:sub(2, -2)) end
+              labelsOn = labelsOn and not names.off
+            end
+            if kinds.act and not (plan.group and plan.group.pattern == "all") and (f.no or f.const or not (always or rest)) then acts = true end
+          end
+        end
+      end
+    end
+
+    for _, v in ipairs({ "stacks", "expirationTime" }) do
+      if combos[v] then
+        local n = v == "stacks" and T("a condition combines several checks; only single 'Stacks' checks are drawn by the engine")
+                  or T("a condition combines several checks; only single 'Remaining Duration' checks are drawn by the engine")
+        note(T("|cffff9933Note:|r %s."):format(n), n, true)
+      end
+    end
+    if found then
+      note(T("|cffff9933Note:|r conditions on 'Aura(s) Found' cannot follow the aura here: WeakAuras always reads 'False'. What they change for 'False' stays on (colour and desaturation are seen only while the aura is absent, as the live icon covers yours; alpha, texts and glow all the time), and what they change for 'True' never comes.")
+        .. (foundLook and " " .. T("For two looks, set the one with the aura on the Display tab and the one without it (colour, desaturation, zoom) in a condition on 'False'.") or "")
+        .. (foundStays and " " .. T("For an alpha, a text or a glow only while the aura is absent, use a display with 'Show On: Aura(s) Missing'.") or ""),
+        T("conditions on 'Aura(s) Found' cannot follow the aura with 'Show On: Always'"), foundPart)
+    end
+    if #words > 0 then
+      note(T("|cffff9933Note:|r a condition on 'Aura(s) Found' changes %s. The game writes that text, and only while the aura is there, so you will not see other words in its place. For a text only while the aura is absent, use a display with 'Show On: Aura(s) Missing'."):format(Join(words)),
+        T("a text the game writes does not show other words while the aura is absent"), true)
+    end
+    -- (Show On: Always) the live icon and the texts the game writes
+    local function Live(list, head, only)
+      if #list == 0 then return (head .. " " .. T("The game writes that text as it is set on the Display tab, so you will not see that change.")):format(Join(list.texts)) end
+      return only:format(Join(list)) .. (#list.texts > 0 and " " .. T("%s you will not see at all: the game writes that text as it is set on the Display tab."):format(Join(list.texts)) or "")
+    end
+    if #lost + #lost.texts > 0 then
+      if always then
+        note(Live(lost, T("|cffff9933Note:|r a condition on something else than this aura changes %s."),
+            T("|cffff9933Note:|r a condition on something else than this aura changes %s only on your icon while the aura is absent, not on the live one.")),
+          T("a condition on something else than the aura does not change the live icon"), true)
+      else
+        local rest, still = nil, {}
+        if place == "sorted" then rest = T("in this Dynamic Group, sorted by the time left, you see none of its changes.")
+        elseif place == "frame" then rest = T("on the members' unit frames you see none of its changes. For another look, duplicate the display and let the Load tab decide which of the two shows.")
+        elseif place == "packed" then
+          rest = Reaches("alpha", data, plan, place) and T("in this packed Dynamic Group you see only changes of the alpha.") or T("in this packed Dynamic Group you see none of its changes.")
+        else
+          if rt ~= "stopmotion" and Reaches("alpha", data, plan, place) then still[#still + 1] = T("alpha") end
+          if rt ~= "text" and Reaches("size", data, plan, place) then still[#still + 1] = T("size") end
+          still[#still + 1] = T("position")
+          rest = T("one of its %s you will. For another look, duplicate the display and let that trigger or the Load tab decide which of the two shows."):format(Join(still, T(" or ")))
+        end
+        note(T("|cffff9933Note:|r a condition on something else than this aura (such as 'In Combat' or another trigger) changes %s. The game draws the display as it is set on the Display tab, so you will not see that change; %s"):format(Join(lost), rest),
+          T("a condition on something else than the aura (such as 'In Combat') changes a look the game draws as it is set"), true)
+      end
+    end
+    if #lostAura + #lostAura.texts > 0 then
+      local by = Join(lostBy)
+      note(always
+          and Live(lostAura, T("|cffff9933Note:|r a condition on the Aura trigger itself (%s) changes %s."):format(by, "%s"),
+              T("|cffff9933Note:|r a condition on the Aura trigger itself (%s) changes %s only on your icon while the aura is absent, not on the live one."):format(by, "%s"))
+            .. (lostBy.free and "" or " " .. T("Set it on the Display tab instead."))
+          or T("|cffff9933Note:|r a condition on the Aura trigger itself (%s) changes %s. The game draws the display as it is set on the Display tab, so you will not see that change."):format(by, Join(lostAura))
+            .. " " .. ((not lostBy.free) and T("Set it on the Display tab instead.") or several and T("For two looks, give each Aura trigger a display of its own.") or ""),
+        T("a condition on the Aura trigger itself changes a look the game draws as it is set"), true)
+      out[#out].text = Trim(out[#out].text)
+    end
+    if #blind > 0 then
+      note(T("|cffff9933Note:|r conditions on the aura's %s do not work here: WeakAuras gets no aura data on a display the game draws, also out of combat."):format(Join(blind))
+        .. (hint == "found" and " " .. T("('Stacks' and 'Remaining Duration' can be drawn on a display with 'Show On: Aura(s) Found' and no 'Remaining Time'.)")
+            or hint == "drawn" and " " .. T("('Stacks' and 'Remaining Duration' can be drawn for the aura of trigger %d, the one the display is drawn from.)"):format(drawn) or ""),
+        T("conditions on the aura's %s do not work on a display the game draws"):format(Join(blind)), blindPart)
+    end
+    if #consts > 0 then
+      note(T("|cffff9933Note:|r conditions on the aura's %s always see the same here (the trigger's own spell, 0 matches, 1 unit), so they apply all the time or never."):format(Join(consts)),
+        T("conditions on the aura's %s always see the same on a display the game draws"):format(Join(consts)), constPart)
+    end
+    if active then
+      note(activeUnit and T("|cffff9933Note:|r an 'Active' condition on an Aura trigger does not follow the aura here: it changes only as its unit comes or goes.")
+          or T("|cffff9933Note:|r an 'Active' condition on an Aura trigger is always true here, whether the aura is there or not: changes for 'True' apply all the time, changes for 'False' never."),
+        activeUnit and T("an 'Active' condition on an Aura trigger does not follow the aura on a display the game draws")
+          or T("an 'Active' condition on an Aura trigger is always true on a display the game draws"), activePart)
+    end
+    if since then
+      note(plan.unit == "player" and not plan.group
+          and T("|cffff9933Note:|r a 'Since Active' condition on an Aura trigger counts from when WeakAuras shows the display (as it loads), not from when the aura comes or goes.")
+          or T("|cffff9933Note:|r a 'Since Active' condition on an Aura trigger counts from when WeakAuras shows the display (as it loads or as its unit is there, such as a new target), not from when the aura comes or goes."),
+        T("a 'Since Active' condition counts from when WeakAuras shows the display, not from the aura"), sincePart)
+    end
+    if glow then
+      note(T("|cffff9933Note:|r the glow a condition switches on is WeakAuras' own, so it also shows while nothing is drawn. Tick 'Show Glow' on the Display tab instead: then it goes with the aura."),
+        T("the glow a condition switches on also shows while nothing is drawn"))
+    end
+    if #labels > 0 then
+      local one = #labels == 1
+      note((one and T("|cffff9933Note:|r the text %s a condition switches on is WeakAuras' own, so it also shows while nothing is drawn.")
+            or T("|cffff9933Note:|r the texts %s a condition switches on are WeakAuras' own, so they also show while nothing is drawn.")):format(Join(labels))
+          .. (not labelsOn and "" or " " .. (one and T("Tick 'Show Text' on the Display tab instead: then it shows only while the display does.")
+            or T("Tick 'Show Text' of each on the Display tab instead: then they show only while the display does."))),
+        T("a text a condition switches on also shows while nothing is drawn"))
+    end
+    if acts then
+      note(T("|cffff9933Note:|r a condition that plays a sound, sends a message, runs code or glows another frame does so when its own check becomes true, whether the aura is there or not."),
+        T("a condition's sound, message, code or glow on another frame does not wait for the aura"))
+    end
+    for _, v in ipairs({ "stacks", "expirationTime" }) do
+      if #never[v] > 0 then
+        local what = Join(never[v]):gsub("'", "")
+        local n = (v == "stacks" and T("a Stacks condition never runs its %s on this display") or T("a 'Remaining Duration' condition never runs its %s on this display")):format(what)
+        note(T("|cffff9933Note:|r %s."):format(n), n)
+      end
+    end
+    return out
+  end
+
+  -------------------------------------------------------------------------------------- settings the engine does not use
+  -- The limits of a display's progress that WeakAuras applies (Progress Settings on the Display tab), by their options' names:
+  -- a number, or digits before a % (RegionPrototype.lua AddMinMaxProgressSource). A box ticked without one limits nothing,
+  -- nor does a minimum of 0 or a maximum of 100%.
+  function Engine.ProgressLimits(data)
+    local out = {}
+    local function limit(on, v, none, number)
+      if not on or v == nil or v == false then return false end
+      local percent = tostring(v):match("(%d+)%%")
+      if percent then return tonumber(percent) ~= none end
+      return tonumber(v) ~= nil and tonumber(v) ~= number
+    end
+    if limit(data.useAdjustededMin, data.adjustedMin, 0, 0) then out[#out + 1] = "'" .. T("Set Minimum Progress") .. "'" end
+    if limit(data.useAdjustededMax, data.adjustedMax, 100) then out[#out + 1] = "'" .. T("Set Maximum Progress") .. "'" end
+    return out
+  end
+
+  -- The trigger a progress source names and what it takes from it (data.progressSource; a sub-element's own): nil for
+  -- Automatic, also where it names something the trigger does not have, which WeakAuras reads as Automatic (M33kAuras.lua
+  -- GetProgressSourceFor), as it does a trigger alone; 0 for Manual.
+  local AURA_SOURCES = { matchCount = true, matchCountPerUnit = true, unitCount = true, stacks = true, totalStacks = true, tooltip1 = true,
+                         tooltip2 = true, tooltip3 = true, expirationTime = true, stackGainTime = true, stackLostTime = true,
+                         initialTime = true, refreshTime = true }
+  function Engine.ProgressFrom(data, source)
+    local k = type(source) == "table" and source[1]
+    if type(k) ~= "number" or k < 0 then return nil end
+    if k == 0 then return 0 end
+    local t, what = Trigger(data, k), source[2]
+    if not t or type(what) ~= "string" or what == "" or (t.type == "aura2" and not AURA_SOURCES[what]) then return nil end
+    return k, what
+  end
+
+  -- whether a trigger other than an Aura trigger gives the display a time or a value to show, and an icon
+  local function Gives(t)
+    local function code(k) return type(t[k]) == "string" and Trim(t[k]) ~= "" end
+    if t.type == "custom" then
+      return code("customDuration") or code("customStacks") or (t.custom_type == "event" and t.custom_hide ~= "custom" and tonumber(t.duration) ~= nil),
+             code("customIcon")
+    end
+    local p = type(Private.event_prototypes) == "table" and Private.event_prototypes[t.event or ""]
+    if type(p) ~= "table" then return false, false end
+    return p.progressType ~= nil and p.progressType ~= "none", (p.GetNameAndIcon or p.iconFunc) ~= nil
+  end
+
+  -- whether WeakAuras' own sub-element of a display goes by the time of an aura the game draws, which WeakAuras does not have
+  -- there: a Circular or Linear Texture then stands still, a Tick (placed along the bar's own range) is hidden. Not on a
+  -- Missing display, whose aura has no time in WeakAuras either, nor on the members' unit frames, where WeakAuras hides the
+  -- display with all of its own. (A source of another trigger, or a Manual one, works.)
+  function Engine.TimeSub(data, sub, plan)
+    if type(sub) ~= "table" or type(plan) ~= "table" or type(data.triggers) ~= "table" then return false end
+    local tick = sub.type == "subtick"
+    if not (tick or sub.type == "subcirculartexture" or sub.type == "sublineartexture") then return false end
+    if plan.mode == "missing" or (plan.group and Engine.CopyLayout(data, plan) == "frame") then return false end
+    local aura = plan.auraTriggers or { [1] = true }
+    local k
+    if not tick then k = Engine.ProgressFrom(data, sub.progressSource) end
+    if k == nil then k = Engine.ProgressFrom(data, data.progressSource) end
+    if k == nil then k = InfoTrigger(data) end
+    return aura[k] and true or false
+  end
+
+  -- The settings of a display the game draws that the engine does not use: an array of notes, each only where the setting is
+  -- in use and WeakAuras would show something by it.
+  function Engine.SettingNotes(data, plan)
+    local out = {}
+    if type(data) ~= "table" or type(plan) ~= "table" or type(data.triggers) ~= "table" then return out end
+    local function note(text, short, part) out[#out + 1] = { text = T("|cffff9933Note:|r %s"):format(text), short = short, part = part and true or nil } end
+    local rt, parts, aura = data.regionType, plan.parts, plan.auraTriggers or { [1] = true }
+    local always = plan.mode == "always"
+    local live = always or plan.mode == "active" or (parts ~= nil and parts.found ~= nil)        -- the live aura is drawn
+    local subs = type(data.subRegions) == "table" and data.subRegions or {}
+    local roles, nameAt = Writes(data, live)
+    local drawn = plan.drawn
+    if not drawn then
+      for i in pairs(aura) do
+        local t = Trigger(data, i)
+        if t and (t.matchesShowOn ~= "showOnMissing" or plan.mode == "missing") and (not drawn or i < drawn) then drawn = i end
+      end
+    end
+
+    -- what the bar and the swipe run by (a Progress Texture with such a setting stays with WeakAuras: TextureFollowsAura)
+    if live and (rt == "aurabar" or (rt == "icon" and data.cooldown)) then
+      local names = Engine.ProgressLimits(data)
+      local k, what = Engine.ProgressFrom(data, data.progressSource)
+      local source = k and not (aura[k] and what == "expirationTime" and k == (plan.drawn or k))
+      if source then names[#names + 1] = "'" .. T("Progress Source") .. "'" end
+      if #names > 0 then
+        note(T("%s under Progress Settings %s not used: the game always runs %s over the aura's whole duration."):format(
+            Join(names), #names > 1 and T("are") or T("is"), rt == "aurabar" and T("the bar") or T("the swipe")),
+          T("%s %s not used: the game always runs %s over the aura's whole duration"):format(Join(names), #names > 1 and T("are") or T("is"), rt == "aurabar" and T("the bar") or T("the swipe")), source)
+      end
+    end
+    if rt == "aurabar" and data.spark then note(T("'Show Spark' is not drawn."), T("'Show Spark' is not drawn")) end
+
+    -- the time, icon and stacks of another trigger
+    local info = InfoTrigger(data)
+    local t = Trigger(data, info)
+    local other = t and not aura[info] and drawn and not Engine.MakesCopies(t)
+    local autoIcon = (rt == "icon" or (rt == "aurabar" and data.icon)) and (tonumber(data.iconSource) or -1) < 0
+    if other then
+      local time, icon = Gives(t)
+      local from = { [info] = true }
+      -- the bar or the swipe, unless 'Progress Source' names its own, and the texts that read that trigger
+      local reads = (rt == "aurabar" or rt == "progresstexture" or (rt == "icon" and data.cooldown)) and not Engine.ProgressFrom(data, data.progressSource)
+                    or (rt == "text" and Takes(data, data.displayText, from))
+      for i, sub in ipairs(subs) do reads = reads or (roles[i] and Takes(data, sub.text_text, from)) end
+      if (time and reads) or (icon and autoIcon) then
+        note((plan.mode == "missing"
+            and T("WeakAuras would take the icon, time and stacks from trigger %d ('Dynamic Information'); the game draws only the icon of the aura of trigger %d. To show both, use two displays.")
+            or T("WeakAuras would take the icon, time and stacks from trigger %d ('Dynamic Information'); the game draws those of the aura of trigger %d. To show both, use two displays.")):format(info, drawn),
+          T("its 'Dynamic Information' comes from another trigger, whose icon, time and stacks the game does not draw"), true)
+      end
+    end
+    local from = tonumber(data.iconSource)
+    if from and from > 0 and (rt == "icon" or (rt == "aurabar" and data.icon)) and Trigger(data, from)
+       and (not aura[from] or (plan.drawn and from ~= plan.drawn)) then
+      note(T("'Icon Source' names trigger %d, whose icon the game cannot show: the icon is the aura's own. (A Manual Icon is kept.)"):format(from),
+        T("'Icon Source' names a trigger whose icon the game cannot show"))
+    end
+
+    -- WeakAuras' own icon or bar, which the engine hides or covers (ForeverGate.lua PowerTexture)
+    if data.foreverPowerColor and (rt == "icon" or rt == "aurabar") then
+      local place = Place(data, plan)
+      local hide = (place ~= "sorted" and place ~= "frame") and " " .. T("'Hide by the resource' works.") or ""
+      if always then
+        note(T("'Colour below a threshold' colours only your icon while the aura is absent, not the live one.") .. hide,
+          T("'Colour below a threshold' does not colour the live icon"), true)
+      else
+        note(T("'Colour below a threshold' colours WeakAuras' own %s, which is hidden while the game draws the aura, so it does nothing here."):format(rt == "icon" and T("icon") or T("bar")) .. hide,
+          T("'Colour below a threshold' does nothing on a display the game draws"), true)
+      end
+    end
+
+    -- the engine draws one glow (on Show On: Always WeakAuras draws its own)
+    local glows = 0
+    for _, sub in ipairs(subs) do if type(sub) == "table" and sub.type == "subglow" and sub.glow then glows = glows + 1 end end
+    if glows > 1 and not always then note(T("only the first Glow that is on is drawn."), T("only the first Glow that is on is drawn")) end
+
+    -- the texts the game writes: the aura's time and stacks, and its name on bars and textures
+    for i, sub in ipairs(subs) do
+      local writes = type(sub) == "table" and sub.type == "subtext"
+                     and ((live and (roles[i] == "p" or roles[i] == "s" or roles[i] == "pair" or i == nameAt))
+                          or (parts and roles[i] == "p" and Trim(sub.text_text) == "%p"))
+      if writes then
+        local turned, fixed = (sub.rotateText or "NONE") ~= "NONE", sub.text_automaticWidth == "Fixed"
+        local text = (turned and fixed) and T("the text '%s' is drawn upright and at its own width; its rotation and fixed width are not kept.")
+                     or turned and T("the text '%s' is drawn upright; its rotation is not kept.")
+                     or fixed and T("the text '%s' is drawn at its own width; its fixed width is not kept.")
+        if text then
+          note(text:format((Trim(sub.text_text):gsub("|", "||"))), T("a text with the aura's time, stacks or name is drawn upright and at its own width"))
+        end
+      end
+    end
+
+    -- the trigger's own settings
+    local preferred, absent = false, false
+    for i in pairs(aura) do
+      local a = Trigger(data, i)
+      if a and not Engine.IsGroupTrigger(a) and a.matchesShowOn ~= "showOnMissing" then
+        -- which of several auras: more than one spell, any spell, or others' too
+        if (not plan.drawn or i == plan.drawn) and a.combineMode and a.combineMode ~= "showLowest" and (Spells(a) ~= 1 or a.ownOnly ~= true) then preferred = true end
+        if not always and (a.unit or "player") ~= "player" and a.unitExists then absent = true end
+      end
+    end
+    if preferred then
+      note(T("'Preferred Match' is not used: when several auras match, the game picks the one it shows."), T("'Preferred Match' is not used: the game picks the aura it shows"))
+    end
+    -- (beside an 'Aura(s) Missing' trigger the icon for the absent aura shows there, as in WeakAuras)
+    if absent and not plan.missingPart and not (parts and parts.missing) then
+      note(T("'Show If Unit Does Not Exist' does nothing here: on a unit that is not there the game finds no aura, so nothing is drawn."),
+        T("'Show If Unit Does Not Exist' does nothing: the game draws no aura on a unit that is not there"), true)
+    end
+
+    -- WeakAuras' own sub-elements that go by the aura's time
+    local kinds, seen, textures, ticks = {}, {}, false, false
+    for i, sub in ipairs(subs) do
+      local d = type(sub) == "table" and Engine.DECOR[sub.type]
+      if d and not seen[d[1]] and Engine.TimeSub(data, sub, plan) and (sub[d[2]] ~= false or Engine.SubPropOn(data, i, d[2], plan)) then
+        seen[d[1]] = true
+        kinds[#kinds + 1] = T(d[1])
+        if sub.type == "subtick" then ticks = true else textures = true end
+      end
+    end
+    if #kinds > 0 then
+      note(T("the display's %s sub-elements follow the aura's time, which WeakAuras does not have on a display the game draws: %s."):format(Join(kinds),
+          (textures and ticks) and T("a Circular or Linear Texture does not move, and a Tick is not shown")
+          or textures and T("a Circular or Linear Texture does not move") or T("a Tick is not shown")),
+        (textures and ticks) and T("its Circular or Linear Texture does not move and its Tick is not shown, as they follow the aura's time")
+        or textures and T("its Circular or Linear Texture does not move, as it follows the aura's time") or T("its Tick is not shown, as it follows the aura's time"), true)
+    end
+    return out
+  end
 end
 
 function Engine.Explain(data, plan, reasons)
@@ -5747,29 +6546,24 @@ do
     return #parts > 0 and table.concat(parts, T(" and ")) or nil
   end
 
+  -- A condition WA applies itself that never comes true here: one on what the aura does (its stacks, its time ...), as WA's
+  -- state of an Aura trigger the game draws is the same all the time. One on a value that state has (its name, its counts,
+  -- 'Aura(s) Found', 'Active') is always true or never, one on 'Since Active' comes true (Engine.CheckTrue). Half set up on
+  -- such a trigger: never. aura: plan.auraTriggers; without data, what only the display's data tells may come true.
+  function Engine.NeverFires(ch, aura, data)
+    local r = Engine.CheckTrue(data, ch, aura)
+    if r then return r == "never" end
+    return type(ch) == "table" and ch.variable ~= nil and aura[ch.trigger] and true or false
+  end
+
   -- a condition WA applies itself changes a border (the conditions the engine draws as looks, plan.lookConds,
   -- do not count): only WA's own border follows it
-  -- a check on an engine-driven Aura trigger's state (other than Buffed / Show) never fires: the state is the
-  -- engine's constant one (InertConditions); an Or fires while any of its checks can. aura: plan.auraTriggers.
-  function Engine.NeverFires(ch, aura)
-    if type(ch) ~= "table" then return false end
-    if type(ch.checks) == "table" then
-      if ch.variable == "OR" then
-        if #ch.checks == 0 then return false end
-        for _, sc in ipairs(ch.checks) do if not Engine.NeverFires(sc, aura) then return false end end
-        return true
-      end
-      for _, sc in ipairs(ch.checks) do if Engine.NeverFires(sc, aura) then return true end end
-      return false
-    end
-    return (aura[ch.trigger] and ch.variable ~= nil and ch.variable ~= "buffed" and ch.variable ~= "show") and true or false
-  end
 
   function Engine.BorderLive(data, plan)
     local used = plan and plan.lookConds or {}
     local aura = plan and plan.auraTriggers or { [1] = true }
     for ci, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
-      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura) then
+      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura, data) then
         for _, chg in ipairs(type(c.changes) == "table" and c.changes or {}) do
           local n = type(chg) == "table" and type(chg.property) == "string" and chg.property:match("^sub%.(%d+)%.border_")
           local sub = n and type(data.subRegions) == "table" and data.subRegions[tonumber(n)]
@@ -5789,7 +6583,7 @@ do
     local aura = plan and plan.auraTriggers or { [1] = true }
     local prefix = ("sub.%d."):format(i)
     for ci, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
-      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura) then
+      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura, data) then
         for _, chg in ipairs(type(c.changes) == "table" and c.changes or {}) do
           if type(chg) == "table" and type(chg.property) == "string" and chg.property:sub(1, #prefix) == prefix then return true end
         end
@@ -5805,7 +6599,7 @@ do
     local aura = plan and plan.auraTriggers or { [1] = true }
     local name = ("sub.%d.%s"):format(i, prop)
     for ci, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
-      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura) then
+      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura, data) then
         for _, chg in ipairs(type(c.changes) == "table" and c.changes or {}) do
           if type(chg) == "table" and chg.property == name and chg.value then return true end
         end
@@ -5826,7 +6620,7 @@ do
     local used = plan and plan.lookConds or {}
     local aura = plan and plan.auraTriggers or { [1] = true }
     for ci, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
-      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura) then
+      if type(c) == "table" and not used[ci] and not Engine.NeverFires(c.check, aura, data) then
         for _, chg in ipairs(type(c.changes) == "table" and c.changes or {}) do
           if type(chg) == "table" and chg.property == "customcode" and type(chg.value) == "table" and hit(chg.value.custom) then
             return true
@@ -7646,7 +8440,9 @@ do
     local seen, kinds = {}, {}
     for i, sub in ipairs(type(own.subRegions) == "table" and own.subRegions or {}) do
       local d = type(sub) == "table" and Engine.DECOR[sub.type]
-      if d and not seen[d[1]] and (sub[d[2]] ~= false or Engine.SubPropOn(own, i, d[2], ownPlan)) then
+      -- (one that goes by the aura's time has a note of its own: Engine.SettingNotes)
+      if d and not seen[d[1]] and not Engine.TimeSub(own, sub, ownPlan)
+         and (sub[d[2]] ~= false or Engine.SubPropOn(own, i, d[2], ownPlan)) then
         seen[d[1]] = true
         kinds[#kinds + 1] = T(d[1])
       end
@@ -7662,6 +8458,44 @@ do
                    substopmotion = { "Stop Motion", "stopmotionVisible" },
                    subcirculartexture = { "Circular Texture", "circularTextureVisible" },
                    sublineartexture = { "Linear Texture", "linearTextureVisible" }, subtick = { "Tick", "tick_visible" } }
+
+  -- With Auto-Clone on the members' unit frames WeakAuras hides the display itself (Engine.CopyLayout: "frame"), so none of its
+  -- own texts and sub-elements is seen there, and the copies draw none of them: each is said not to be drawn, and the rest of
+  -- the words are on what the game writes.
+  do
+    local words = Engine.PlainNotes
+    function Engine.PlainNotes(data, plan)
+      if not (plan and plan.group and type(data.subRegions) == "table" and Engine.CopyLayout(data, plan) == "frame") then return words(data, plan) end
+      local roles, subs, texts, kinds = Engine.SubTextRoles(data), {}, {}, {}
+      local nameAt = data.regionType ~= "icon" and plan.mode ~= "missing" and Engine.NameTextIndex(data) or nil
+      local function add(list, name) for _, v in ipairs(list) do if v == name then return end end list[#list + 1] = name end
+      for i, sub in ipairs(data.subRegions) do
+        local d = type(sub) == "table" and Engine.DECOR[sub.type]
+        subs[i] = sub
+        if d then
+          if sub[d[2]] ~= false then add(kinds, T(d[1])) end
+          subs[i] = { type = sub.type, [d[2]] = false }
+        elseif type(sub) == "table" and sub.type == "subtext" and sub.text_visible ~= false and not roles[i] and i ~= nameAt then
+          local shown = Trim(sub.text_text):gsub("|", "||")
+          if shown ~= "" then add(texts, "'" .. shown .. "'") end
+          subs[i] = { type = sub.type, text_visible = false }
+        end
+      end
+      local out = words(setmetatable({ subRegions = subs, conditions = {} }, { __index = data }), plan)
+      local function list(l) return #l < 2 and l[1] or table.concat(l, ", ", 1, #l - 1) .. T(" and ") .. l[#l] end
+      local function note(text, short) out[#out + 1] = Engine.TextNote and Engine.TextNote(text, short, true) or text end
+      if #texts > 0 then
+        note((#texts == 1 and T("|cffff9933Note:|r the text %s is not drawn: the members' copies draw no static texts, and the display itself does not show in a group by unit frame.")
+              or T("|cffff9933Note:|r the texts %s are not drawn: the members' copies draw no static texts, and the display itself does not show in a group by unit frame.")):format(list(texts)),
+          T("a static text is not drawn on the members' unit frames"))
+      end
+      if #kinds > 0 then
+        note(T("|cffff9933Note:|r the display's %s sub-elements are not drawn: the members' copies have none, and the display itself does not show in a group by unit frame."):format(list(kinds)),
+          T("its %s sub-elements are not drawn on the members' unit frames"):format(list(kinds)))
+      end
+      return out
+    end
+  end
 
   -- WA's own plain sub-texts join o.mirrored (OnLayout hides them, TurnOff gives them back): the ones WA shows, from
   -- the display's own data, so a look that turns one off or on never hands back one that WA had off. Not for a group
