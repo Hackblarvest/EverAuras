@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 (2026-12-XX)
+## 1.3.0 (2026-12-16)
 
 - **The Display tab now says for every display what works in combat, what does not, and what to do instead.** It names
   displays that do not show at all, filters and conditions the game does not let addons check (health, mana, other

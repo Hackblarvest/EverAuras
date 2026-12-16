@@ -12,7 +12,7 @@ EverAuras is not blind. It never reads the secret data; it hands the display to 
 and lets the client draw it. What the game cannot draw for it is listed below, and `/ea blind` in game
 names those of your own displays that are still blind in combat.
 
-> **Status:** 1.2.1, built on M33kAuras `fd03b21` (release 5.20.7-rg4-m99), for WoW: Forever 1.60.1
+> **Status:** 1.3.0, built on M33kAuras `fd03b21` (release 5.20.7-rg4-m99), for WoW: Forever 1.60.1
 > (interface 16001). Safe for everyday use: the core is stable, and what engine-driven displays cannot do
 > yet is listed under [How it works](#how-it-works). Blizzard patches can still break things: after a
 > patch, `/ea check` tells you whether everything EverAuras needs from the game is still there. Please
