@@ -528,6 +528,7 @@ table.insert(OptionsPrivate.registerRegions, function()
       Forget()
       Engine.redraw = Redraw
       pause(...)
+      for uid in pairs(Engine.unread) do rows[uid], Engine.unread[uid] = true, nil end   -- rows WeakAuras drew while they were closed
       Wait(0)
     end
     function Private.Resume(...)

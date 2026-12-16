@@ -14028,6 +14028,7 @@ end
 Engine.WARN_BLIND = WARN .. "_blind"
 Engine.looked = {}                                         -- uid -> the text of a mark only the options gave (Engine.LookForList)
 Engine.redraw = nil                                        -- told of a new mark (its uid) while the options are open: set by them
+Engine.unread = {}                                         -- uids whose rows WeakAuras drew while they were closed
 function Engine.PutMark(uid, severity, message)
   local W = Private.AuraWarnings
   if not uid or not W then return end                      -- (a warning without a display: WeakAuras would say it in chat)
@@ -14260,8 +14261,12 @@ do
       local data = Private.GetDataByUID(uid)
       if not data then return {} end                       -- a row that stands a moment longer than its display
       -- With the options closed nobody sees the rows, but WeakAuras draws them anew all the same, at every Lua error of a display, in a
-      -- fight too, and a group's with it: its own list is enough then. (Engine.redraw is set before the options draw them all.)
-      if not Engine.redraw then return rowOf(uid) end
+      -- fight too, and a group's with it: its own list is enough then, and the options draw such a row anew as they open (Private.Pause
+      -- there).
+      if not Engine.redraw then
+        Engine.unread[uid] = true
+        return rowOf(uid)
+      end
       local seen = { ours = { info = {}, warning = {} }, theirs = { info = {}, warning = {} }, n = 0, can = 0 }
       local function see(d)
         local can = Engine.CanLoad(d.id)
