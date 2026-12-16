@@ -68,6 +68,17 @@ BUFFTRIGGER2_HUNKS = [
      "  if triggerInfo.engineDelegated then\n"
      "    return UpdateDelegatedState(time, triggerInfo, triggerStates)\n"
      "  end\n"),
+    # 'Filter by Class' is offered for groups alone, but it stays in force when the Unit becomes Nameplate or Boss afterwards. The
+    #    class of creatures is secret in dungeons and raids, and looking it up in the list of classes is a Lua error, which ended the
+    #    event for every display behind it. Like a secret name it matches nothing.
+    ("  if triggerInfo.class and not triggerInfo.class[select(2, UnitClass(controllingUnit))] then\n    return false\n  end\n",
+     "  if triggerInfo.class then\n"
+     "    -- Forever: the class of a creature is secret in dungeons and raids, and a secret value cannot be looked up (a Lua error)\n"
+     "    local _, class = UnitClass(controllingUnit)\n"
+     "    if issecretvalue(class) or not triggerInfo.class[class] then\n"
+     "      return false\n"
+     "    end\n"
+     "  end\n"),
     # P4 ScanGroupUnit: re-evaluate unit-existence triggers on unit LOSS too. Delegated triggers keep
     #    no matchData, so nothing else kicks them when the target is cleared.
     ("  local unitExists = UnitExistsFixed(unit)\n  if unitExists then\n\n    if unitExistScanFunc[unit] then",
@@ -93,6 +104,29 @@ PROTOTYPES_HUNKS = [
      "local function IsSpellKnownOrOverridesAndBaseIsKnown(spell, pet)\n  if spell == 0 then return false end\n  if Private.ExecEnv.IsSpellKnown(spell, pet) then\n"),
     ("      return IsSpellKnown(baseSpell, pet)\n",
      "      return Private.ExecEnv.IsSpellKnown(baseSpell, pet)\n"),
+    # A trigger on a 'Specific Unit' asks on every event whether the event's unit is its own (2413) and tests the answer. By the game's
+    # rules that is secret in dungeons and raids once one of the two is a compound token such as targettarget or boss1target
+    # (SecretWhenUnitComparisonRestricted), and testing a secret yes or no is a Lua error. The same token is the same unit and needs
+    # no asking, so such a trigger goes on there; whether somebody stands behind the unit is tested beside this (UnitExistsFixed). Any
+    # other token is asked for through upstream's own helper, which says no while the game does not tell.
+    ('    return string.format([=[\n'
+     '      local specificUnitCheck = UnitIsUnit(%q, unit)\n'
+     '    ]=], trigger.unit or "")\n',
+     '    -- Forever: in dungeons and raids it is secret whether two units are the same once one of them is a unit such as targettarget,\n'
+     '    -- and testing a secret answer is a Lua error. The same token is the same unit and needs no asking.\n'
+     '    return string.format([=[\n'
+     '      local specificUnitCheck = unit == %q or Private.ExecEnv.UnitIsUnit(%q, unit)\n'
+     '    ]=], string.lower(trigger.unit or ""), trigger.unit or "")\n'),
+    # 'Unit is Unit' (2527) tests the same comparison, with a test of its own: while the game does not tell, it does not match.
+    ('        test = "unitisunit",\n',
+     '        test = "not issecretvalue(unitisunit) and unitisunit", -- Forever: secret for units such as targettarget in dungeons and raids\n'),
+    # Spell Cast Succeeded, the condition on its unit (7752): the same comparison. While the game does not tell, neither 'is' nor
+    # 'is not' matches, as upstream has it for the Cast trigger's units (9577, 9630).
+    ("          return state and state.show and (UnitIsUnit(needle, state.unit or '') == (op == \"==\"))\n",
+     "          if not state or not state.show or not state.unit then return false end\n"
+     "          -- Forever: secret in dungeons and raids for units such as targettarget; then neither answer matches\n"
+     "          local matches, known = Private.ExecEnv.UnitIsUnit(needle, state.unit)\n"
+     "          return known and matches == (op == \"==\")\n"),
     # Crowd Controlled (Prototypes.lua ["Crowd Controlled"], init 8963-9001 at fd03b21): C_LossOfControl.GetActiveLossOfControlData
     # is SecretWhenLossOfControlRestricted since 70755, always secret for addons except a PvP spectator or commentator
     # (apidocs lossofcontroldocumentation.lua:10-25, secretpredicatesdocumentation.lua:99-103; only priority and
@@ -425,6 +459,54 @@ end
     "M33kAuras/GenericTrigger.lua": [
         ('        _, mh_rem, mh_charges, mh_EnchantID, _, oh_rem, oh_charges, oh_EnchantID, _, rw_rem, rw_charges, rw_EnchantID = GetWeaponEnchantInfo();\n',
          '        -- Forever: through the shim in Compatibility.lua, which also sees Shaman imbues\n        _, mh_rem, mh_charges, mh_EnchantID, _, oh_rem, oh_charges, oh_EnchantID, _, rw_rem, rw_charges, rw_EnchantID = Private.ExecEnv.GetWeaponEnchantInfo();\n'),
+        # Secret values in the filters of WeakAuras' own triggers (M33kAuras.lua has the same for the load options, Conditions.lua for
+        # the conditions). In dungeons and raids the game keeps names, classes and comparisons with units such as targettarget
+        # secret, in boss fights Away from Keyboard and Do Not Disturb, in combat far more. Testing a secret yes or no and comparing
+        # a secret value are Lua errors, which came back with every event of the fight. Upstream's tests for numbers, texts and
+        # lists ask issecretvalue first; those for yes / no, ticked options and multi-selections did not. They are all written by
+        # ConstructTest, so it is asked there, once: a filter on a secret value matches neither way.
+        ('  return test, preamble\nend\n',
+         '  -- Forever: what the game keeps secret cannot be tested (a Lua error), so a filter that goes by the value of its own\n'
+         '  -- name matches neither way then. The tests for numbers, texts and lists above ask the same themselves.\n'
+         '  if name and not arg.test and (arg.type == "tristate" or arg.type == "toggle" or arg.type == "multiselect") then\n'
+         '    test = "(not issecretvalue("..name..") and "..test..")"\n'
+         '  end\n'
+         '\n'
+         '  return test, preamble\nend\n'),
+        # ... and "not" of a secret yes or no is an error already where the value is taken ('Ignore Self', 'Ignore Dead', 'Alive'),
+        # ticked or not: it is turned round only once it is known to be readable, and the guard above does the rest.
+        ('          init = init.."local "..name.." = "..arg.init.."\\n";\n',
+         '          -- Forever: "not" of a secret yes or no is a Lua error too, so it is turned round only when it can be read\n'
+         '          local turned = string.match(arg.init, "^not ([%w_.]+%b())$");\n'
+         '          if turned then\n'
+         '            init = init.."local "..name.." = "..turned.."\\nif not issecretvalue("..name..") then "..name.." = not "..name.." end\\n";\n'
+         '          else\n'
+         '            init = init.."local "..name.." = "..arg.init.."\\n";\n'
+         '          end\n'),
+        # Cast on nameplates with 'Advanced Caster's Target Check': five times a second the target's GUID is compared with the one
+        # kept as the nameplate came. In dungeons and raids that one was secret (the target of a creature), and it was compared
+        # as soon as the new one could be read. 'false' stands for it: anything readable is a change then.
+        ('      nameplateTargets[unit] = UnitGUID(unit.."-target") or true\n',
+         '      -- Forever: a secret GUID is never kept to compare with later; false means that somebody not known is targeted\n'
+         '      local targetGUID = UnitGUID(unit.."-target")\n'
+         '      nameplateTargets[unit] = not issecretvalue(targetGUID) and (targetGUID or true)\n'),
+        # Unit events whose unit is secret. Triggers on units imported with 'In Range' ticked still ask for UNIT_IN_RANGE_UPDATE, although
+        # upstream took the option out, and by the game's rules all that this event carries is secret (SecretPayloads). The event's unit is
+        # looked up in a table here, which is a Lua error with a secret one. Each of these frames is registered for one unit alone
+        # (RegisterUnitEvent), so the event is about that one.
+        ('function HandleUnitEvent(frame, event, unit, ...)\n',
+         'function HandleUnitEvent(frame, event, unit, ...)\n'
+         '  -- Forever: should an event keep its unit secret, looking it up below is a Lua error. Each of these frames listens to one unit alone\n'
+         '  if issecretvalue(unit) then unit = frame.unit end\n'),
+        # Texts in the format 'Time in GCDs' divide by the length of the global cooldown, which WeakAuras works out from your haste. Your
+        # haste is secret in a fight (SecretWhenUnitStatsRestricted), and calculating with it is a Lua error with every change of the
+        # text. It counts as none then.
+        ('  -- Based on Code by DejaCharacterStats. Ugly code to figure out the GCD\n  local class = select(2, UnitClass("player"))\n',
+         '  -- Based on Code by DejaCharacterStats. Ugly code to figure out the GCD\n  local class = select(2, UnitClass("player"))\n'
+         '  -- Forever: your haste is secret in a fight, and calculating with it is a Lua error: it counts as none then\n'
+         '  local function GetHaste()\n'
+         '    return scrubsecretvalues(_G.GetHaste()) or 0\n'
+         '  end\n'),
         ("    if M33kAuras.IsTWW() then\n      return C_Spell.GetSpellLossOfControlCooldown(identifier)\n    else\n      return GetSpellLossOfControlCooldown(identifier)\n    end\n",
          "    -- Forever has neither API: answer 'no loss of control' instead of erroring\n    local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown) or GetSpellLossOfControlCooldown\n    if getLoC then\n      return getLoC(identifier)\n    end\n"),
         # Cooldowns cast before the computer booted (issue #4). GetTime() counts from the boot, so such a cooldown starts
@@ -470,9 +552,88 @@ end
         ('      subElementTypeCounter[subRegion.type] = (subElementTypeCounter[subRegion.type] or 0) + 1\n      local getAnchors = Private.subRegionOptions[subRegion.type].getAnchors\n      if getAnchors then\n',
          '      -- Forever: a sub-element of a type this addon does not have, or one with no type, has no options (and no\n      -- anchors): skipped. Only types with anchors are counted, which names them exactly as before.\n      local subRegionOptions = subRegion.type ~= nil and Private.subRegionOptions[subRegion.type] or nil\n      local getAnchors = subRegionOptions and subRegionOptions.getAnchors\n      if getAnchors then\n        subElementTypeCounter[subRegion.type] = (subElementTypeCounter[subRegion.type] or 0) + 1\n'),
     ],
+    # Animations whose duration is a share of the progress ('% of Progress') compared and divided the amount the display follows. Health is
+    # always secret and most power too, so that was a Lua error in every frame, and it ended the pass over all animations: those behind it
+    # stood still as well. Such an animation stays at its beginning now, as one on a secret time does.
+    "M33kAuras/Animations.lua": [
+        ('        or (region.progressType == "static" and region.value < 0.01))\n    then\n',
+         '        or (region.progressType == "static" and (hasanysecretvalues(region.value, region.total) or region.value < 0.01))) -- Forever: a secret amount\n    then\n'),
+    ],
+    # Circular Texture, Linear Texture and Stop Motion ('Progress') sub-elements that follow an amount, not a time. Health is always
+    # secret and most power too, and these three calculated with them: a Lua error with every change. They stand still now, as
+    # upstream's own Stop Motion display does (RegionTypes/StopMotion.lua:356).
+    "M33kAuras/SubRegionTypes/CircularProgressTexture.lua": [
+        ('      if progressData.progressType == "static" then\n        local progress = 0\n',
+         '      if progressData.progressType == "static" then\n'
+         '        if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever: no calculating with them\n'
+         '        local progress = 0\n'),
+    ],
+    "M33kAuras/SubRegionTypes/LinearProgressTexture.lua": [
+        ('      if progressData.progressType == "static" then\n        local progress = 0\n',
+         '      if progressData.progressType == "static" then\n'
+         '        if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever: no calculating with them\n'
+         '        local progress = 0\n'),
+    ],
+    "M33kAuras/SubRegionTypes/StopMotion.lua": [
+        ('      if progressData.progressType == "static" then\n        local progress = 0\n',
+         '      if progressData.progressType == "static" then\n'
+         '        if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever: no calculating with them\n'
+         '        local progress = 0\n'),
+    ],
+    # DBM Timer and Boss Mod Timer with 'Message' or 'ID' ticked compare what DBM hands over with the option. DBM puts the game's names
+    # into its texts, and a text made from a secret name is secret itself: comparing or searching it is a Lua error. Upstream leaves
+    # such bars of BigWigs out altogether; here only the filter does not match, so a trigger without one still shows the bar.
+    "M33kAuras/BossMods.lua": [
+        ('    local v = self.bars[timerId]\n    if triggerId and triggerId ~= "" and triggerId ~= timerId then\n',
+         '    local v = self.bars[timerId]\n'
+         '    -- Forever: a filter on a text or an id that the game keeps secret matches nothing (comparing it is a Lua error)\n'
+         '    if (message and message ~= "" and operator and issecretvalue(v.message)) or (spellId and spellId ~= "" and issecretvalue(v.spellId)) then\n'
+         '      return false\n'
+         '    end\n'
+         '    if triggerId and triggerId ~= "" and triggerId ~= timerId then\n'),
+    ],
+    # Conditions on a time left also read the mod rate, whether the time is paused, and what is left of it then. Upstream asks
+    # whether the time itself is secret; these three were tested and divided by as they are.
+    "M33kAuras/Conditions.lua": [
+        ('    local preambleString\n\n    if preamble then\n',
+         '    -- Forever: a check of a time left also goes by these, and none of them can be tested or computed with while it is secret\n'
+         '    local timerSecretCheck = ""\n'
+         '    if cType == "timer" then\n'
+         '      for _, property in pairs({ modRateProperty, pausedProperty, remainingProperty }) do\n'
+         '        timerSecretCheck = timerSecretCheck .. string.format("not issecretvalue(state[" .. trigger .. "][%q]) and ", property)\n'
+         '      end\n'
+         '      stateVariableCheck = stateVariableCheck .. timerSecretCheck\n'
+         '    end\n'
+         '\n'
+         '    local preambleString\n\n    if preamble then\n'),
+        # ... and the time the condition is checked again at
+        ('      recheckCode = "  nextTime = state[" .. trigger .. "] " .. andNotPaused\n',
+         '      recheckCode = "  nextTime = state[" .. trigger .. "] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever: see above\n'),
+    ],
     "M33kAuras/M33kAuras.lua": [
+        # 'Unit Name/Realm' looks the name up in a table. In dungeons and raids the game keeps the names of creatures secret
+        # (SecretWhenUnitIdentityRestricted), and looking something up by a secret value is a Lua error. Such a name matches
+        # nothing, as upstream has it for the Cast trigger's names (Prototypes.lua:9613) and for NPC ids (ParseStringCheck).
+        ("    Check = function(self, name, realm)\n      if not name or not realm then\n",
+         "    Check = function(self, name, realm)\n      if hasanysecretvalues(name, realm) then return false end -- Forever: creatures in dungeons and raids\n      if not name or not realm then\n"),
         ("  local currentErrorHandlerContext\n  local function waErrorHandler(errorMessage)\n",
          "  local currentErrorHandlerContext\n  local foreverSecretForwarded = {}   -- Forever: uid..context -> true once sent to BugSack\n  local function waErrorHandler(errorMessage)\n"),
+        # The load options' own tests, written by ConstructFunction. They go by you alone, whose name, class and race the game does not
+        # keep secret; should it ever, the display does not load, instead of a Lua error that stops the check for every display.
+        ('        if test ~= "(test)" then\n',
+         '        -- Forever: a value the game keeps secret cannot be tested (a Lua error), so it matches neither way\n'
+         '        if test and arg.init == "arg" and not arg.test then\n'
+         '          test = "(not issecretvalue("..name..") and "..test..")"\n'
+         '        end\n'
+         '\n'
+         '        if test ~= "(test)" then\n'),
+        ('  if UnitIsGroupLeader("player") then\n    raidMemberType = 1\n  end\n\n  if UnitIsGroupAssistant("player") then\n',
+         '  if scrubsecretvalues(UnitIsGroupLeader("player")) then -- Forever: should they be secret, you are neither\n    raidMemberType = 1\n  end\n\n'
+         '  if scrubsecretvalues(UnitIsGroupAssistant("player")) then\n'),
+        # Texts that show a unit's name in its class colour ('%1.unit' and the like) read the unit's GUID as text to tell players from
+        # creatures. Only creatures' GUIDs are secret.
+        ('  return guid and guid:sub(1, 6) == "Player"\n',
+         '  return guid and not issecretvalue(guid) and guid:sub(1, 6) == "Player" -- Forever: only a creature\'s GUID is secret\n'),
         ("    if data then\n      Private.AuraWarnings.UpdateWarning(data.uid, \"LuaError\", \"error\",\n        L[\"This aura has caused a Lua error.\"] .. \"\\n\" .. L[\"Install the addons BugSack and BugGrabber for detailed error logs.\"], true)\n      table.insert(juicedMessage, L[\"Lua error in Aura '%s': %s\"]:format(data.id, currentErrorHandlerContext or L[\"unknown location\"]))\n",
          "    -- Forever: custom code that reads a value the client keeps secret in combat is the aura's own\n    -- limit, not an addon bug. Say so once per aura, and send it to BugSack once per aura and place.\n    local secretCustom = data and Private.ForeverSecretCustomError\n      and Private.ForeverSecretCustomError(data, currentErrorHandlerContext, errorMessage)\n    if data then\n      if secretCustom then\n        Private.AuraWarnings.UpdateWarning(data.uid, \"ForeverSecretCode\", \"warning\", secretCustom, true)\n      else\n        Private.AuraWarnings.UpdateWarning(data.uid, \"LuaError\", \"error\",\n          L[\"This aura has caused a Lua error.\"] .. \"\\n\" .. L[\"Install the addons BugSack and BugGrabber for detailed error logs.\"], true)\n      end\n      table.insert(juicedMessage, L[\"Lua error in Aura '%s': %s\"]:format(data.id, currentErrorHandlerContext or L[\"unknown location\"]))\n      if secretCustom then table.insert(juicedMessage, secretCustom) end\n"),
         ("      GREMINDER:OnError(err,debugstack(2),currentErrorHandlerContext)\n    end\n    geterrorhandler()(err)\n",
@@ -580,6 +741,7 @@ NEW_FILES = [
 CHECKS = {
     "M33kAuras/BuffTrigger2.lua": ["Not engine-driven because: ", "/ea blind lists every display like this.",
         "ForeverEngine.PrepareTriggerInfo",
+        "if issecretvalue(class) or not triggerInfo.class[class] then",
         "elseif triggerInfo.engineDelegated then",
         "return UpdateDelegatedState(time, triggerInfo, triggerStates)",
         "if unitExists or unitExistScanFunc[unit] then",
@@ -589,6 +751,9 @@ CHECKS = {
         "missingCountFuncs[info.matchCountFunc]"],
     "M33kAuras/Prototypes.lua": ["if Private.ExecEnv.IsSpellKnown(spell, pet) then",
         "return Private.ExecEnv.IsSpellKnown(baseSpell, pet)",
+        "local specificUnitCheck = unit == %q or Private.ExecEnv.UnitIsUnit(%q, unit)",
+        'test = "not issecretvalue(unitisunit) and unitisunit", -- Forever',
+        "local matches, known = Private.ExecEnv.UnitIsUnit(needle, state.unit)\n",
         'test = "spellname and C_Spell.IsCurrentSpell(spellname)";',
         "local ready = M33kAuras.IsSpellReady(effectiveSpellId) == true",
         'return M33kAuras.GetDurationObjectValue(remaining, "remaining", formatter)',
@@ -597,12 +762,23 @@ CHECKS = {
         'test = "inverse ~= show and not (inverse and unknown)"',
         "(not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)"],
     "M33kAuras/Init.lua": ["M33kAurasSaved.migrationDisabled = true"],
+    "M33kAuras/Animations.lua": ['region.progressType == "static" and (hasanysecretvalues(region.value, region.total) or region.value < 0.01)'],
+    "M33kAuras/SubRegionTypes/CircularProgressTexture.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
+    "M33kAuras/SubRegionTypes/LinearProgressTexture.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
+    "M33kAuras/SubRegionTypes/StopMotion.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
+    "M33kAuras/BossMods.lua": ['if (message and message ~= "" and operator and issecretvalue(v.message)) or '],
+    "M33kAuras/Conditions.lua": ["stateVariableCheck = stateVariableCheck .. timerSecretCheck\n",
+        '"] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever'],
     "M33kAuras/M33kAuras.lua": ["local internalVersion = 90\n",
+        'if test and arg.init == "arg" and not arg.test then\n          test = "(not issecretvalue("..name..") and "..test..")"\n',
+        'if scrubsecretvalues(UnitIsGroupLeader("player")) then -- Forever',
+        'return guid and not issecretvalue(guid) and guid:sub(1, 6) == "Player"',
         '      if M33kAuras.IsForever() then\n        shouldBeLoaded = loadFunc and loadFunc("ScanForLoads_Auras",',
         "Private.ForeverSecretCustomError(data, currentErrorHandlerContext, errorMessage)",
         'Private.ForeverBlind.Run(table.concat(args, " "))',
         "if foreverSecretForwarded[key] then return end",
-        "Private.ForeverCheck.Run(args[1])"],
+        "Private.ForeverCheck.Run(args[1])",
+        "if hasanysecretvalues(name, realm) then return false end -- Forever: creatures in dungeons and raids"],
     "M33kAuras/Compatibility.lua": ["Private.ExecEnv.IsSpellKnown = function(spellID, isPet)",
         "Private.ExecEnv.GetWeaponEnchantInfo = function()"],
     "M33kAuras/AuraEnvironment.lua": ["compat.GetSpellInfo = function(spell)",
@@ -611,6 +787,11 @@ CHECKS = {
         'overridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras'],
     "M33kAuras/GenericTrigger.lua": ["local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown)",
         "= Private.ExecEnv.GetWeaponEnchantInfo();",
+        'arg.type == "multiselect") then\n    test = "(not issecretvalue("..name..") and "..test..")"\n  end\n',
+        'local turned = string.match(arg.init, "^not ([%w_.]+%b())$");',
+        "nameplateTargets[unit] = not issecretvalue(targetGUID) and (targetGUID or true)",
+        "if issecretvalue(unit) then unit = frame.unit end",
+        "return scrubsecretvalues(_G.GetHaste()) or 0",
         "if maxRank and C_Spell.IsCurrentSpell(maxRank) then",
         'if M33kAuras.IsRetail() or M33kAuras.IsForever() then\n        tenchFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")',
         "      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n\n      if (charges == nil) then"],
