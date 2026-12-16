@@ -6,7 +6,8 @@
   displays that do not show at all, filters and conditions the game does not let addons check (health, mana, other
   units' casts, the combat log ...), and settings, texts and actions that do nothing on a display the game draws. The
   most important line comes first. Until now it said of every display without an Aura trigger that it works as it is,
-  and kept quiet about much that is lost on the others.
+  and kept quiet about much that is lost on the others. With a group or several displays selected, it no longer strings
+  all their texts together.
 - **`/ea blind` lists your displays that are blind in combat, and why**, also during a fight. `/ea blind all` takes in
   the ones not loaded now, `/ea blind <part of a name>` a display or a group; click a name to open it in the options.
   After an import, one line in chat says how many of the new displays are blind, and `/ea check` counts them too.

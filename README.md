@@ -265,7 +265,9 @@ most of the ones you use.
 - **Which aura it shows**
   - The icon, the time and the stacks are always the Aura trigger's, also where *Dynamic Information*, the *Icon
     Source* or the *Progress Source* names another trigger (a *Manual Icon* is kept), and the swipe and the bar always
-    run over the aura's own duration, whatever *Set Minimum Progress* and *Set Maximum Progress* say
+    run over the aura's own duration, whatever *Set Minimum Progress* and *Set Maximum Progress* say. The exception:
+    stacks with other words (`%s left`) and a second text with the time or the stacks stay WeakAuras' own where the
+    trigger under *Dynamic Information* has such a value itself (an item's count, for example), and show that one
   - *Preferred Match*: when several auras match, the game picks the one it shows
   - A debuff by name or spell ID on a friendly target or focus, and a buff by name or spell ID on an enemy or neutral
     one: the game lets addons pick auras by spell only the other way round, in combat or out, so such a display finds
@@ -312,7 +314,8 @@ most of the ones you use.
     condition WeakAuras applies itself that turns the border's *Visibility* on still shows WeakAuras' own,
     also while nothing is drawn)
   - A glow or a text that a condition WeakAuras applies itself switches on (for example one on *In Combat*): it stays
-    WeakAuras' own and shows also while nothing is drawn. Switch it on on the Display tab instead
+    WeakAuras' own and shows also while nothing is drawn (a text with the aura's time or stacks stays hidden, unless the
+    condition gives it other words). Switch it on on the Display tab instead
   - A second *Glow* on one display (the first one that is on is drawn). On a bar, one with *Glow Anchor: Foreground*
     goes around the bar, not around its moving fill
   - WeakAuras' own Texture, Model and Stop Motion sub-elements (they show whenever WeakAuras shows the display), and
