@@ -1589,9 +1589,33 @@ do
     return tp
   end
 
+  -- Whether a trigger gives a time ("p", "t") or stacks ("s") of its own, for a text to show: an item's count, a spell's charges
+  -- or cooldown, custom code. In Combat, say, gives none.
+  function Engine.GivesValue(entry, key)
+    local t = type(entry) == "table" and type(entry.trigger) == "table" and entry.trigger or nil
+    if not t then return false end
+    if t.type == "aura2" then return true end
+    if t.type == "custom" then
+      local code = t[key == "s" and "customStacks" or "customDuration"]
+      return t.custom_type == "stateupdate" or (type(code) == "string" and code:find("%S") ~= nil)
+             or (key ~= "s" and t.custom_type == "event" and t.custom_hide ~= "custom" and tonumber(t.duration) ~= nil)
+    end
+    local proto = type(Private.event_prototypes) == "table" and Private.event_prototypes[t.event or ""]
+    if type(proto) ~= "table" then return false end
+    if key ~= "s" then
+      local ok, kind = true, proto.progressType
+      if type(kind) == "function" then ok, kind = pcall(kind, t) end
+      return (ok and kind ~= nil and kind ~= "none") or proto.timedrequired ~= nil
+    end
+    for _, arg in ipairs(type(proto.args) == "table" and proto.args or {}) do
+      if type(arg) == "table" and arg.name == "stacks" then return true end
+    end
+    return proto.stacksFunc ~= nil
+  end
+
   -- Whether all of a text's time and stacks (%p, %t, %s) read an Aura trigger the game draws: nothing for WA's own text
   -- then, as that trigger's state is the engine's constant one. Not one that reads another trigger, by its number or by
-  -- 'Dynamic Information' (without a number): that trigger's values WA does have. Nil when the text has none.
+  -- 'Dynamic Information' (without a number) where that trigger gives the value: WA does have it. Nil when the text has none.
   -- other: its other values instead (%unitCount, %casterName ...), which that state leaves empty or never changes; the
   -- unit itself is right there, and a custom text (%c) is its function's. plan nil: by the data alone (Engine.AuraSet).
   function Engine.ReadsAuraOnly(data, plan, text, other)
@@ -1605,7 +1629,7 @@ do
       if other and key and key:find("^c%d*$") then return false end
       local timed = key == "p" or key == "t" or key == "s"
       if key and (timed and not other or other and not timed and key ~= "n" and key ~= "i" and key ~= "unit") then
-        if not aura[tonumber(n) or di] then return false end
+        if not aura[tonumber(n) or di] and (n or other or Engine.GivesValue(trs[di], key)) then return false end
         any = true
       end
     end
