@@ -9,7 +9,7 @@ BUFFTRIGGER2_HUNKS = [
     # missing-is-unknowable chat notice: name the reason the engine is not driving this display
     # (applies after forever_patches.patch_missing_is_unknowable, which adds the notice)
     ("        M33kAuras.prettyPrint((\"\\\"%s\\\": the client keeps this aura secret during combat, so \\\"Aura(s) Missing\\\" cannot be answered. Hiding it instead of reporting a match that may be false.\"):format(tostring(id)))\n",
-     "        -- Forever: say WHY this display is not engine-driven (the engine would answer it in combat)\n        local why = \"\"\n        local Engine = Private.ForeverEngine\n        local data = Engine and Engine.Classify and M33kAuras.GetData(id)\n        if data then\n          local ok, plan, reasons = pcall(Engine.Classify, data)\n          if ok and not plan and type(reasons) == \"table\" and #reasons > 0 then\n            why = \" Not engine-driven because: \" .. table.concat(reasons, \"; \") .. \".\"\n          end\n        end\n        M33kAuras.prettyPrint((\"\\\"%s\\\": the client keeps this aura secret during combat, so \\\"Aura(s) Missing\\\" cannot be answered. Hiding it instead of reporting a match that may be false.%s\"):format(tostring(id), why))\n"),
+     "        -- Forever: say WHY this display is not engine-driven (the engine would answer it in combat)\n        local why = \"\"\n        local Engine = Private.ForeverEngine\n        local data = Engine and Engine.Classify and M33kAuras.GetData(id)\n        if data then\n          local ok, plan, reasons = pcall(Engine.Classify, data)\n          if ok and not plan and type(reasons) == \"table\" and #reasons > 0 then\n            why = \" Not engine-driven because: \" .. table.concat(reasons, \"; \") .. \".\"\n          end\n        end\n        M33kAuras.prettyPrint((\"\\\"%s\\\": the client keeps this aura secret during combat, so \\\"Aura(s) Missing\\\" cannot be answered. Hiding it instead of reporting a match that may be false.%s /ea blind lists every display like this.\"):format(tostring(id), why))\n"),
     # P1 BuffTrigger.Add: let the engine classify and mark the record before it is stored
     ("      triggerInfos[id] = triggerInfos[id] or {}\n      triggerInfos[id][triggernum] = triggerInformation",
      "      if Private.ForeverEngine then\n"
@@ -477,11 +477,11 @@ end
          "    -- Forever: custom code that reads a value the client keeps secret in combat is the aura's own\n    -- limit, not an addon bug. Say so once per aura, and send it to BugSack once per aura and place.\n    local secretCustom = data and Private.ForeverSecretCustomError\n      and Private.ForeverSecretCustomError(data, currentErrorHandlerContext, errorMessage)\n    if data then\n      if secretCustom then\n        Private.AuraWarnings.UpdateWarning(data.uid, \"ForeverSecretCode\", \"warning\", secretCustom, true)\n      else\n        Private.AuraWarnings.UpdateWarning(data.uid, \"LuaError\", \"error\",\n          L[\"This aura has caused a Lua error.\"] .. \"\\n\" .. L[\"Install the addons BugSack and BugGrabber for detailed error logs.\"], true)\n      end\n      table.insert(juicedMessage, L[\"Lua error in Aura '%s': %s\"]:format(data.id, currentErrorHandlerContext or L[\"unknown location\"]))\n      if secretCustom then table.insert(juicedMessage, secretCustom) end\n"),
         ("      GREMINDER:OnError(err,debugstack(2),currentErrorHandlerContext)\n    end\n    geterrorhandler()(err)\n",
          "      GREMINDER:OnError(err,debugstack(2),currentErrorHandlerContext)\n    end\n    if secretCustom then\n      local key = data.uid .. \"\\n\" .. tostring(currentErrorHandlerContext)\n      if foreverSecretForwarded[key] then return end\n      foreverSecretForwarded[key] = true\n    end\n    geterrorhandler()(err)\n"),
-        # '/ea check' (ForeverCheck.lua) and '/ea engine on|off' (the engine's /faengine)
+        # '/ea check' (ForeverCheck.lua), '/ea blind' (ForeverBlind.lua) and '/ea engine on|off' (the engine's /faengine)
         ('  elseif msg == "repair" then\n    StaticPopup_Show("M33kAuras_CONFIRM_REPAIR", nil, nil, {reason = "user"})\n',
-         '  elseif msg == "check" and Private.ForeverCheck then\n    -- Forever: are the game\'s APIs the engine draws with all there in this build (ForeverCheck.lua)\n    Private.ForeverCheck.Run(args[1])\n  elseif msg == "engine" and SlashCmdList.FOREVERENGINE then\n    -- Forever: the game\'s aura engine on or off (/faengine)\n    SlashCmdList.FOREVERENGINE(args[1] or "")\n  elseif msg == "repair" then\n    StaticPopup_Show("M33kAuras_CONFIRM_REPAIR", nil, nil, {reason = "user"})\n'),
+         '  elseif msg == "check" and Private.ForeverCheck then\n    -- Forever: are the game\'s APIs the engine draws with all there in this build (ForeverCheck.lua)\n    Private.ForeverCheck.Run(args[1])\n  elseif msg == "blind" and Private.ForeverBlind then\n    -- Forever: which displays are blind in combat, and why (ForeverBlind.lua)\n    Private.ForeverBlind.Run(table.concat(args, " "))\n  elseif msg == "engine" and SlashCmdList.FOREVERENGINE then\n    -- Forever: the game\'s aura engine on or off (/faengine)\n    SlashCmdList.FOREVERENGINE(args[1] or "")\n  elseif msg == "repair" then\n    StaticPopup_Show("M33kAuras_CONFIRM_REPAIR", nil, nil, {reason = "user"})\n'),
         ('  print(L["/wa repair - Repair tool"])\n',
-         '  print(L["/wa repair - Repair tool"])\n  print("/ea check - EverAuras on WoW: Forever: are the game\'s aura APIs all there (/ea check full: one line each)")\n  print("/ea engine on|off - EverAuras on WoW: Forever: let the game\'s aura engine draw auras (after /reload)")\n'),
+         '  print(L["/wa repair - Repair tool"])\n  print("/ea check - EverAuras on WoW: Forever: are the game\'s aura APIs all there (/ea check full: one line each)")\n  print("/ea blind - EverAuras on WoW: Forever: which of your displays are blind in combat, and why (/ea blind all: also those not loaded now; /ea blind <part of a name>)")\n  print("/ea engine on|off - EverAuras on WoW: Forever: let the game\'s aura engine draw auras (after /reload)")\n'),
     ],
     # Upstream d2465fd made 'Condition - Always active' the trigger of a new aura. The engine draws Aura triggers,
     # so EverAuras keeps the Aura trigger as the default (exactly f170ed7's stub; TriggerOptions.lua has the
@@ -558,6 +558,7 @@ TOC_HUNKS = [
     ("M33kAuras/M33kAuras.toc", "ForeverImport.lua\n", "ForeverImport.lua\nForeverGlow.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverGlow.lua\n", "ForeverGlow.lua\nForeverDispelData.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverDispelData.lua\n", "ForeverDispelData.lua\nForeverCheck.lua\n"),
+    ("M33kAuras/M33kAuras.toc", "ForeverCheck.lua\n", "ForeverCheck.lua\nForeverBlind.lua\n"),
     ("M33kAurasOptions/M33kAurasOptions.toc", "\nRegionOptions\\ProgressTexture.lua\n",
      "\nRegionOptions\\ProgressTexture.lua\nForeverEngineAuraOptions.lua\n"),
 ]
@@ -571,12 +572,13 @@ NEW_FILES = [
     ("ForeverGlow.lua", "M33kAuras/ForeverGlow.lua"),
     ("ForeverDispelData.lua", "M33kAuras/ForeverDispelData.lua"),
     ("ForeverCheck.lua", "M33kAuras/ForeverCheck.lua"),
+    ("ForeverBlind.lua", "M33kAuras/ForeverBlind.lua"),
     ("ForeverEngineAuraOptions.lua", "M33kAurasOptions/ForeverEngineAuraOptions.lua"),
 ]
 
 # Markers that must exist afterwards, per relative file
 CHECKS = {
-    "M33kAuras/BuffTrigger2.lua": ["Not engine-driven because: ", 
+    "M33kAuras/BuffTrigger2.lua": ["Not engine-driven because: ", "/ea blind lists every display like this.",
         "ForeverEngine.PrepareTriggerInfo",
         "elseif triggerInfo.engineDelegated then",
         "return UpdateDelegatedState(time, triggerInfo, triggerStates)",
@@ -598,6 +600,7 @@ CHECKS = {
     "M33kAuras/M33kAuras.lua": ["local internalVersion = 90\n",
         '      if M33kAuras.IsForever() then\n        shouldBeLoaded = loadFunc and loadFunc("ScanForLoads_Auras",',
         "Private.ForeverSecretCustomError(data, currentErrorHandlerContext, errorMessage)",
+        'Private.ForeverBlind.Run(table.concat(args, " "))',
         "if foreverSecretForwarded[key] then return end",
         "Private.ForeverCheck.Run(args[1])"],
     "M33kAuras/Compatibility.lua": ["Private.ExecEnv.IsSpellKnown = function(spellID, isPet)",
@@ -631,12 +634,13 @@ CHECKS = {
                                    "pcall(Private.ForeverImport.AdoptForeign, data, children)"],
     "M33kAurasOptions/TriggerOptions.lua": ["type = \"aura2\", -- Forever: Aura triggers are the ones"],
     "M33kAurasOptions/OptionsFrames/OptionsFrame.lua": ["local discordButton = addFooter(L[\"Discord\"]"],
-    "M33kAuras/M33kAuras.toc": ["\nForeverEngineAura.lua\n"],
+    "M33kAuras/M33kAuras.toc": ["\nForeverEngineAura.lua\n", "\nForeverBlind.lua\n"],
     "M33kAurasOptions/M33kAurasOptions.toc": ["\nForeverEngineAuraOptions.lua\n"],
     "M33kAuras/ForeverEngineAura.lua": ["Private.ForeverEngine = Engine"],
     "M33kAuras/ForeverGlow.lua": ["Private.ForeverGlow = G"],
     "M33kAuras/ForeverDispelData.lua": ["Private.ForeverDispelData = {"],
     "M33kAuras/ForeverCheck.lua": ["Private.ForeverCheck = C"],
+    "M33kAuras/ForeverBlind.lua": ["Private.ForeverBlind = B"],
     "M33kAurasOptions/ForeverEngineAuraOptions.lua": ["foreverEngineNotice"],
 }
 # The same for On Show and On Hide: what ForeverEngineAura.lua and ForeverEngineAuraOptions.lua wrap relies on the places of

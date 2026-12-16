@@ -173,7 +173,7 @@ def patch_missing_is_unknowable(root):
 -- recommendation on screen, which is worse than showing nothing. Absence is only
 -- knowable when every tracked spell id is readable right now. Names never are:
 -- GetAuraDataBySpellName answers nil both for "absent" and for "secret".
-local secretAbsenceNotified = {}
+local secretAbsenceNotified = false   -- said once per session, not once per display: '/ea blind' lists them all
 local missingCountFuncs = setmetatable({}, { __mode = "k" })   -- matchCountFunc -> true (single-unit Missing)
 local function CanKnowAuraAbsence(spellIdStrings, byName)
   if not (C_Secrets and C_Secrets.ShouldAurasBeSecret) then return true end
@@ -200,8 +200,8 @@ local function MakeMissingCountFunc(trigger, id)
   end
   local fn = function(x)
     if not CanKnowAuraAbsence(spellIds, byName) then
-      if not secretAbsenceNotified[id] then
-        secretAbsenceNotified[id] = true
+      if not secretAbsenceNotified then
+        secretAbsenceNotified = true
         M33kAuras.prettyPrint(("\\"%s\\": the client keeps this aura secret during combat, so \\"Aura(s) Missing\\" cannot be answered. Hiding it instead of reporting a match that may be false."):format(tostring(id)))
       end
       return false

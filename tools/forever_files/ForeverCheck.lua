@@ -574,13 +574,14 @@ local function Unsafe(r)
   return r.combat and " (in combat: names only)" or " (auras secret: names only)"
 end
 
--- the line to paste on Discord (in English, for us)
+-- the line to paste on Discord (in English, for us); r.blind: how many displays '/ea blind' lists (C.Run)
 function C.Summary(r)
   local version, build, toc = C.Build()
   local n, broken = EngineCounts()
   local bad = BadNames(r)
-  return ("EverAuras %s | %s.%s i%d | engine %s, %d drawn, %d broken | %d OK, %d changed, %d missing%s%s"):format(
-    AddonVersion(), version, build, toc, EngineOn() and "on" or "off", n, broken, r.ok, r.changed, r.missing,
+  return ("EverAuras %s | %s.%s i%d | engine %s, %d drawn, %d broken%s | %d OK, %d changed, %d missing%s%s"):format(
+    AddonVersion(), version, build, toc, EngineOn() and "on" or "off", n, broken,
+    r.blind and (", %d blind"):format(r.blind) or "", r.ok, r.changed, r.missing,
     #bad > 0 and (" | " .. table.concat(bad, "; ")) or "", Unsafe(r))
 end
 
@@ -603,6 +604,9 @@ function C.Print(r, full)
   local n, broken = EngineCounts()
   Say(T("engine check: game %s (interface %d), EverAuras %s, the engine %s, %d displays drawn by it, %d broken"):format(
     version .. "." .. build, toc, AddonVersion(), EngineOn() and T("on") or T("off (/ea engine on)"), n, broken))
+  if (r.blind or 0) > 0 then
+    Say(T("blind in combat: %d of %s (/ea blind lists them and says why)."):format(r.blind, r.scope))
+  end
   if WA.IsForever and not WA.IsForever() then Say(T("|cffff9933This client is not WoW: Forever.|r")) end
   if toc ~= 16001 then
     Say(T("|cffff9933This game build has interface %d; EverAuras was made for 16001.|r"):format(toc))
@@ -658,8 +662,15 @@ end
 function C.Run(arg)
   local full = arg == "full"
   local r = C.Collect()
-  C.Print(r, full)
   if r.safe then Store(r) else C.queued = full and "full" or "" end
+  -- how many displays are blind is the list's to say (ForeverBlind.lua), in combat too. With very many displays it takes
+  -- it some frames, so the check prints once it has answered.
+  local list = Private.ForeverBlind
+  if not (list and list.Count) then return C.Print(r, full) end
+  list.Count(function(blind, scope)
+    r.blind, r.scope = blind, scope
+    C.Print(r, full)
+  end)
 end
 
 ---------------------------------------------------------------------------- by itself
