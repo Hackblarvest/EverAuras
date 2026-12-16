@@ -52,8 +52,8 @@
 - **Displays that first load during a fight are drawn by the game from that fight on.** One that loads by *Secret
   Restrictions Active*, for example, showed its own icon through the whole first fight after you logged in, whether
   its aura was there or not.
-- **On *Auto-Clone* displays, the time, the stacks and the name stand at each member's place**, in a row and on unit
-  frames (not on Progress Bars yet).
+- **On *Auto-Clone* displays, the time and the stacks stand at each member's place**, in a row and on unit frames (not
+  on Progress Bars yet). So does the aura's name (`%n`), except on Icons.
 - **Dynamic Groups close more gaps.** A *Limit* that the group's children cannot reach no longer keeps it open, nor
   does a child that is not loaded yet or a group first shown during a fight. As in every group that closes up, texts
   only WeakAuras can draw (a custom text, for example) are hidden there now, and the Display tab names them. A group
