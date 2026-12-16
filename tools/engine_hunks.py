@@ -600,38 +600,55 @@ end
         # CheckGCD gave up: the Global Cooldown trigger showed nothing in a fight, and Cooldown triggers with 'Show Global
         # Cooldown' were not told of one. Whether it runs is never secret (SpellCooldownInfo.isActive, spellshareddocumentation.lua),
         # and its duration object draws it. No event marks its end, so it is asked for ten times a second while it runs.
+        # A spell you queue is sent while the last global cooldown still runs, and its own can begin a moment after that one is over
+        # (the game has to answer first). A look in that moment ended it and forgot the name, which was the next spell's already, and
+        # the trigger shows no global cooldown without a name. So it is over only once it has been found so for a tenth of a second, the
+        # time upstream waits with readable times, and the name of a spell sent within the last second is kept even then (ForgetSpell):
+        # after a longer moment, or with another event in it, the next one went without its name out of a fight too.
         ("  local gcdEndCheck;\n  local gcdModrate\n",
          "  local gcdEndCheck;\n  local gcdModrate\n"
-         "  local foreverGCD = {} -- Forever: the global cooldown while its times are secret: object (its duration object), polling\n"),
+         "  local foreverGCD = {} -- Forever: the global cooldown while its times are secret: object (its duration object), over (found over since), polling; sent (your last spell)\n"
+         "  local foreverCooling = { running = {} } -- Forever: the spells whose cooldown is secret and runs, see foreverCooling.Watch\n"),
         ("  local function CheckGCD()\n"
          "    if C_Secrets.ShouldSpellCooldownBeSecret(GCD_SPELLID) then return end\n"
          "    local event;\n",
+         "  -- Forever: its spell's name goes with a global cooldown, unless you have sent another spell by then: its own begins in a moment\n"
+         "  function foreverGCD.ForgetSpell()\n"
+         "    if GetTime() - (foreverGCD.sent or 0) > 1 then gcdSpellName, gcdSpellIcon = nil, nil end\n"
+         "  end\n"
+         "\n"
          "  local function CheckGCD(fromPoll)\n"
          "    if C_Secrets.ShouldSpellCooldownBeSecret(GCD_SPELLID) then\n"
          "      -- Forever: in a fight its times are secret, but not whether it runs; its duration object draws it\n"
          "      local info = C_Spell.GetSpellCooldown(GCD_SPELLID)\n"
-         "      local ran, news = (gcdStart or foreverGCD.object) ~= nil, nil\n"
+         "      local ran, news = (gcdStart or foreverGCD.object or foreverGCD.over) ~= nil, nil\n"
          "      gcdStart, gcdDuration, gcdModrate, gcdEndCheck = nil, nil, nil, 0\n"
          "      if info and info.isActive then\n"
-         "        if not (fromPoll and foreverGCD.object) then\n"
+         "        if not (fromPoll and foreverGCD.object) or foreverGCD.over then\n"
          "          foreverGCD.object = C_Spell.GetSpellCooldownDuration(GCD_SPELLID)\n"
          "          news = ran and \"GCD_CHANGE\" or \"GCD_START\"\n"
          "        end\n"
-         "        if not foreverGCD.polling then -- no event marks its end\n"
-         "          foreverGCD.polling = true\n"
-         "          timer:ScheduleTimerFixed(function() foreverGCD.polling = nil; CheckGCD(true) end, 0.1)\n"
-         "        end\n"
+         "        foreverGCD.over = nil\n"
          "      elseif ran then\n"
-         "        foreverGCD.object, gcdSpellName, gcdSpellIcon = nil, nil, nil\n"
-         "        news = \"GCD_END\"\n"
+         "        -- a queued spell begins the next one a moment later, so it is over only when it has been for a tenth of a second\n"
+         "        foreverGCD.over = foreverGCD.over or GetTime()\n"
+         "        if GetTime() - foreverGCD.over > 0.09 then\n"
+         "          foreverGCD.object, foreverGCD.over = nil, nil\n"
+         "          foreverGCD.ForgetSpell()\n"
+         "          news = \"GCD_END\"\n"
+         "        end\n"
+         "      end\n"
+         "      if (foreverGCD.object or foreverGCD.over) and not foreverGCD.polling then -- no event marks its end\n"
+         "        foreverGCD.polling = true\n"
+         "        timer:ScheduleTimerFixed(function() foreverGCD.polling = nil; CheckGCD(true) end, 0.1)\n"
          "      end\n"
          "      if news and not M33kAuras.IsPaused() then\n"
          "        Private.ScanEvents(news)\n"
          "      end\n"
          "      return\n"
          "    end\n"
-         "    local wasSecret = foreverGCD.object ~= nil -- Forever: it ran as the fight ended\n"
-         "    foreverGCD.object = nil\n"
+         "    local wasSecret = (foreverGCD.object or foreverGCD.over) ~= nil -- Forever: it ran as the fight ended\n"
+         "    foreverGCD.object, foreverGCD.over = nil, nil\n"
          "    local event;\n"),
         ("      if(gcdStart) then\n"
          "        event = \"GCD_END\"\n"
@@ -639,6 +656,24 @@ end
          "      if(gcdStart or wasSecret) then -- Forever: wasSecret\n"
          "        event = \"GCD_END\"\n"
          "      end\n"),
+        ("      gcdSpellName, gcdSpellIcon = nil, nil;\n"
+         "      gcdEndCheck = 0;\n",
+         "      foreverGCD.ForgetSpell() -- Forever\n"
+         "      gcdEndCheck = 0;\n"),
+        ('        if(unit == "player") then\n'
+         '          name = Private.ExecEnv.GetSpellName(name);\n'
+         '          if(gcdSpellName ~= name) then\n',
+         '        if(unit == "player") then\n'
+         '          foreverGCD.sent = GetTime() -- Forever: its global cooldown may still be to come, see ForgetSpell\n'
+         '          name = Private.ExecEnv.GetSpellName(name);\n'
+         '          if(gcdSpellName ~= name) then\n'),
+        # A global cooldown begins with SPELL_UPDATE_COOLDOWN. The other events come several times per cast, and with each of them
+        # every display that listens to the global cooldown got a new duration object for the same one in a fight: twice the work
+        # for icons with 'Show Global Cooldown'. They only ask whether it runs.
+        ('  function Private.CheckCooldownReady(spell, baseSpell, fromCooldownEvent)\n'
+         '    CheckGCD();\n',
+         '  function Private.CheckCooldownReady(spell, baseSpell, fromCooldownEvent)\n'
+         '    CheckGCD(not fromCooldownEvent); -- Forever: only this event brings another global cooldown\n'),
         ("  ---@return number duration\n"
          "  function M33kAuras.gcdDuration()\n",
          "  ---@return userdata? durationObject the running global cooldown while its times are secret (Forever), else nil\n"
@@ -689,6 +724,11 @@ end
          'function HandleUnitEvent(frame, event, unit, ...)\n'
          '  -- Forever: should an event keep its unit secret, looking it up below is a Lua error. Each of these frames listens to one unit alone\n'
          '  if issecretvalue(unit) then unit = frame.unit end\n'),
+        # ... and whether the event's unit is the frame's own was asked of the game even when both are the same word. Where the game
+        # keeps a comparison secret (SecretWhenUnitComparisonRestricted: in dungeons and raids always with a unit such as targettarget)
+        # upstream's helper says no, and the event would be dropped.
+        ('    if Private.ExecEnv.UnitIsUnit(unit, frame.unit)\n',
+         '    if unit == frame.unit or Private.ExecEnv.UnitIsUnit(unit, frame.unit) -- Forever: the same word is the same unit\n'),
         # Texts in the format 'Time in GCDs' divide by the length of the global cooldown, which WeakAuras works out from your haste. Your
         # haste is secret in a fight (SecretWhenUnitStatsRestricted), and calculating with it is a Lua error with every change of the
         # text. It counts as none then.
@@ -728,26 +768,98 @@ end
         # global cooldown, and 'Cooldown Ready Event' missed the end. Nothing but the secrecy changed there, so it is kept too.
         ('      elseif not fromCooldownEvent and previous and previous.ready ~= nil and previous.restricted == restricted\n',
          '      elseif not fromCooldownEvent and previous and previous.ready ~= nil -- Forever: also what was readable a moment ago\n'),
+        # The end of a cooldown in a fight. With readable times a timer tells the displays (RecheckHandles); while they are secret
+        # HandleSpell takes it away, and nothing asked again until the game's next event: an icon stayed grey, 'Show: Not on Cooldown'
+        # away and 'Cooldown Ready Event' silent although the swipe had run out, for as long as you did nothing. Whether a cooldown runs
+        # is never secret (isActive, also for charges that come back), so the spells on cooldown are looked at five times a second, all
+        # of them by one timer, which runs only while there are any. Under another spell's global cooldown isActive stays true, and the end
+        # shows with the end of that one at the latest. (Of several charges the first to come back ends the spell's cooldown and the last
+        # one the recharging; those in between cannot be seen this way. The game's docs mark no item's cooldown as secret, so items keep
+        # WeakAuras' own timers.)
+        ('      self.spellCdsCharges:HandleSpell(effectiveSpellId, startTimeCharges, durationCharges, modRateCharges, paused)\n'
+         '    end,\n',
+         '      self.spellCdsCharges:HandleSpell(effectiveSpellId, startTimeCharges, durationCharges, modRateCharges, paused)\n'
+         '      foreverCooling.Watch(effectiveSpellId) -- Forever: added in a fight (after a /reload, a display that loads there)\n'
+         '    end,\n'),
+        ('      changed = chargeChanged or changed\n',
+         '      changed = chargeChanged or changed\n'
+         '      foreverCooling.Watch(effectiveSpellId) -- Forever\n'),
+        ('  local mark_ACTIONBAR_UPDATE_COOLDOWN, mark_PLAYER_ENTERING_WORLD\n',
+         '  -- Forever: what of a spell runs while its times are secret: 1 its cooldown (unless that is known to be the global one), 2 a charge comes back, 3 both\n'
+         '  function foreverCooling.Runs(id, isActive)\n'
+         '    local detail = SpellDetails.data[id]\n'
+         '    if not detail or not C_Secrets.ShouldSpellCooldownBeSecret(id) then return 0 end\n'
+         '    local runs = isActive and spellReadiness[id].ready ~= true and 1 or 0\n'
+         '    if detail.chargesMax then\n'
+         '      local charges = C_Spell.GetSpellCharges(id)\n'
+         '      if charges and charges.isActive then runs = runs + 2 end\n'
+         '    end\n'
+         '    return runs\n'
+         '  end\n'
+         '\n'
+         '  -- Forever: there is no time to set a timer by then, and no event is sure to mark the end: one timer looks for all of them\n'
+         '  function foreverCooling.Watch(id)\n'
+         '    local runs = foreverCooling.Runs(id, spellReadiness[id].active)\n'
+         '    foreverCooling.running[id] = runs > 0 and runs or nil\n'
+         '    if runs > 0 and not foreverCooling.polling then\n'
+         '      foreverCooling.polling = true\n'
+         '      timer:ScheduleTimerFixed(foreverCooling.Look, 0.2)\n'
+         '    end\n'
+         '  end\n'
+         '\n'
+         '  function foreverCooling.Look()\n'
+         '    local ended = {}\n'
+         '    for id, runs in pairs(foreverCooling.running) do\n'
+         '      local info = C_Spell.GetSpellCooldown(id)\n'
+         '      if foreverCooling.Runs(id, info and info.isActive) ~= runs then\n'
+         '        tinsert(ended, id)\n'
+         '      end\n'
+         '    end\n'
+         '    for _, id in ipairs(ended) do\n'
+         '      foreverCooling.running[id] = nil\n'
+         '    end\n'
+         '    foreverCooling.polling = next(foreverCooling.running) ~= nil\n'
+         '    if foreverCooling.polling then\n'
+         '      timer:ScheduleTimerFixed(foreverCooling.Look, 0.2)\n'
+         '    end\n'
+         '    for _, id in ipairs(ended) do\n'
+         '      if SpellDetails.data[id] then\n'
+         '        Private.CheckSpellCooldown(id, GetRuneDuration())\n'
+         '      end\n'
+         '    end\n'
+         '  end\n'
+         '\n'
+         '  local mark_ACTIONBAR_UPDATE_COOLDOWN, mark_PLAYER_ENTERING_WORLD\n'),
+        # ... and 'Cooldown Ready Event', which wants to see 'on cooldown' turn into 'ready'. In between the tracker does not know
+        # whose cooldown runs, when the spell's own ends under a global cooldown: that is no reason to forget that it was on cooldown.
+        ('      self.readyState[id] = isReady\n',
+         '      if isReady ~= nil then self.readyState[id] = isReady end -- Forever: not known for a moment, then ready: that is an end too\n'),
         # The watcher that tells unit triggers (Unit Characteristics, Health, Power, Cast, Threat) that the target, the focus or a
         # nameplate is another unit now goes by the GUID, which the game keeps secret for creatures in dungeons and raids
         # (SecretWhenUnitIdentityRestricted). It gave up there: what was shown of the last target stayed until some event of the
-        # new one came, and a GUID that was secret as the watching began silenced that unit for good. A secret GUID may be any
-        # creature, so it counts as another one: the triggers are asked again, also those that compare with this unit. 'false'
-        # (as for no unit) keeps the unit in the list that PLAYER_ENTERING_WORLD goes through.
+        # new one came, and a GUID that was secret as the watching began silenced that unit for good. 0 stands for every secret
+        # GUID now: somebody is there, but nobody can say who. So it may be another one each time, and the same one as any other
+        # unit that is 0, which is what upstream's list of the units per GUID then says by itself: those that compare with this
+        # unit ('Unit is Unit') are told as well, also when it was a creature and is a player or nobody now. (The GUID of a player
+        # is secret only through a unit such as targettarget, and whether one of those is another unit is always secret there.)
+        # Nobody is something else than 0: the game still says that a nameplate's unit exists while the plate goes, so a creature's
+        # plate that goes must be told by this alone.
         ('      if  hasanysecretvalues(newGUID, oldGUID) then\n'
          '        return\n'
-         '      end\n',
-         '      -- Forever: in dungeons and raids the GUID of a creature is secret, so this may always be another one\n'
-         '      if issecretvalue(newGUID) then\n'
-         '        newGUID = false\n'
-         '        eventsToSend["UNIT_CHANGED_" .. unitA] = unitA\n'
-         '        for unitB in pairs(watchUnitChange.trackedUnits) do\n'
-         '          if unitA ~= unitB then\n'
-         '            eventsToSend["UNIT_IS_UNIT_CHANGED_" .. unitB .. "_" .. unitA] = unitB\n'
-         '          end\n'
-         '        end\n'
          '      end\n'
-         '      if issecretvalue(oldGUID) then oldGUID = nil end\n'),
+         '      if oldGUID ~= newGUID or oldUnitExists ~= unitExists then\n',
+         '      -- Forever: in dungeons and raids the GUID of a creature is secret. 0 stands for it: somebody not known. It may always be\n'
+         '      -- another one, and the same one as any other unit that is 0\n'
+         '      if issecretvalue(newGUID) then newGUID = 0 end\n'
+         '      if oldGUID ~= newGUID or oldUnitExists ~= unitExists or newGUID == 0 then\n'),
+        # ... also for who is there as the watching begins, so that no secret GUID is ever kept
+        ('  local guid = UnitGUID(unit)\n'
+         '  watchUnitChange.trackedUnits[unit] = true\n'
+         '  watchUnitChange.unitIdToGUID[unit] = M33kAuras.UnitExistsFixed(unit) and UnitGUID(unit)\n',
+         '  local guid = UnitGUID(unit)\n'
+         '  if issecretvalue(guid) then guid = 0 end -- Forever: somebody not known, see unitUpdate\n'
+         '  watchUnitChange.trackedUnits[unit] = true\n'
+         '  watchUnitChange.unitIdToGUID[unit] = M33kAuras.UnitExistsFixed(unit) and guid\n'),
     ],
     # Icon.lua (issue #4): the cooldown swipe of a time that began before the computer booted. Cooldown:SetCooldown wraps
     # a start below zero by 2^32 ms (GetCooldownTimes() reads 4154336696 ms for a start of -140630.6 s) and stands still
@@ -956,7 +1068,8 @@ NEW_FILES = [
     ("ForeverEngineAuraOptions.lua", "M33kAurasOptions/ForeverEngineAuraOptions.lua"),
 ]
 
-# Markers that must exist afterwards, per relative file
+# Markers that must exist afterwards, per relative file. Every hunk above has one: where upstream has changed an anchor, the patches only
+# say so and go on, and it is the missing marker that stops the build.
 CHECKS = {
     "M33kAuras/BuffTrigger2.lua": ["Not engine-driven because: ", "/ea blind lists every display like this.",
         "ForeverEngine.PrepareTriggerInfo",
@@ -1015,7 +1128,8 @@ CHECKS = {
         '      if M33kAuras.IsForever() then\n        shouldBeLoaded = loadFunc and loadFunc("ScanForLoads_Auras",',
         "Private.ForeverSecretCustomError(data, currentErrorHandlerContext, errorMessage)",
         'Private.ForeverBlind.Run(table.concat(args, " "))',
-        "if foreverSecretForwarded[key] then return end",
+        "  local foreverSecretForwarded = {}   -- Forever", "if foreverSecretForwarded[key] then return end",
+        'print("/ea blind - EverAuras on WoW: Forever',
         "Private.ForeverCheck.Run(args[1])",
         "if hasanysecretvalues(name, realm) then return false end -- Forever: creatures in dungeons and raids"],
     "M33kAuras/Compatibility.lua": ["Private.ExecEnv.IsSpellKnown = function(spellID, isPet)",
@@ -1024,9 +1138,19 @@ CHECKS = {
         "if fn and _G[name] == nil and overridden[name] == nil then overridden[name] = fn end",
         'overridden["M33k" .. "Auras"] = overridden["M33k" .. "Auras"] or FakeM33kAuras',
         'overridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras'],
-    "M33kAuras/GenericTrigger.lua": ["foreverGCD.object = C_Spell.GetSpellCooldownDuration(GCD_SPELLID)",
+    "M33kAuras/GenericTrigger.lua": ["  local foreverGCD = {} -- Forever", "  local foreverCooling = { running = {} } -- Forever",
+        "foreverGCD.object = C_Spell.GetSpellCooldownDuration(GCD_SPELLID)",
+        "    if GetTime() - (foreverGCD.sent or 0) > 1 then gcdSpellName, gcdSpellIcon = nil, nil end\n",
+        "          foreverGCD.ForgetSpell()\n", "      foreverGCD.ForgetSpell() -- Forever\n",
+        "          foreverGCD.sent = GetTime() -- Forever",
         "if(gcdStart or wasSecret) then -- Forever: wasSecret",
         "function M33kAuras.GetGCDDurationObject()",
+        "    CheckGCD(not fromCooldownEvent); -- Forever",
+        "      foreverCooling.Watch(effectiveSpellId) -- Forever: added in a fight",
+        "      foreverCooling.Watch(effectiveSpellId) -- Forever\n",
+        "  function foreverCooling.Runs(id, isActive)\n", "  function foreverCooling.Watch(id)\n", "  function foreverCooling.Look()\n",
+        "      if isReady ~= nil then self.readyState[id] = isReady end -- Forever",
+        "    if unit == frame.unit or Private.ExecEnv.UnitIsUnit(unit, frame.unit) -- Forever",
         "local getLoC = (C_Spell and C_Spell.GetSpellLossOfControlCooldown)",
         "= Private.ExecEnv.GetWeaponEnchantInfo();",
         'arg.type == "multiselect") then\n    test = "(not issecretvalue("..name..") and "..test..")"\n  end\n',
@@ -1038,14 +1162,16 @@ CHECKS = {
         'if M33kAuras.IsRetail() or M33kAuras.IsForever() then\n        tenchFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")',
         "      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n\n      if (charges == nil) then",
         "elseif not fromCooldownEvent and previous and previous.ready ~= nil -- Forever: also what was readable a moment ago",
-        "      if issecretvalue(newGUID) then\n        newGUID = false\n        eventsToSend[\"UNIT_CHANGED_\" .. unitA] = unitA\n",
-        "      if issecretvalue(oldGUID) then oldGUID = nil end\n"],
+        "      if issecretvalue(newGUID) then newGUID = 0 end\n      if oldGUID ~= newGUID or oldUnitExists ~= unitExists or newGUID == 0 then\n",
+        "  if issecretvalue(guid) then guid = 0 end -- Forever",
+        "  watchUnitChange.unitIdToGUID[unit] = M33kAuras.UnitExistsFixed(unit) and guid\n"],
     "M33kAuras/RegionTypes/RegionPrototype.lua": ["local getAnchors = subRegionOptions and subRegionOptions.getAnchors"],
     "M33kAuras/RegionTypes/Icon.lua": ["local function ForeverSetCooldown(cooldown, expirationTime, duration, modRate)",
         '      ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                         cooldown.useCooldownModRate and cooldown.modRate or nil)\n',
         '        ForeverSetCooldown(cooldown, self.expirationTime, self.duration,\n                           cooldown.useCooldownModRate and self.modRate or nil)\n',
         '        ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                           cooldown.useCooldownModRate and cooldown.modRate or nil);\n'],
     "M33kAurasOptions/Cache.lua": ["return C_SpellBook.IsSpellKnown(spellID)",
+        "function spellCache.ForeverSeedSpellbook()\n",
         "spellCache.ForeverSeedSpellbook() -- Forever: the player's own spells",
         "spellCache.ForeverSeedSpellbook() -- Forever: spells learned since the last build",
         "local minNames = M33kAuras.IsForever() and 5000 or 39000",

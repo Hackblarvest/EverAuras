@@ -145,6 +145,13 @@ local function Plain(v)
   return "other"
 end
 
+-- the same for names that may have spaces and signs, such as a trigger kind's ("Class/Spec"): all but '|', which starts a colour or
+-- a link in chat, and control characters
+local function PlainWords(v)
+  local s = tostring(v):gsub("[|%c]", "")
+  return s ~= "" and #s <= 60 and s or "other"
+end
+
 local function IsForeignData(d)
   return type(d) == "table" and type(d.internalVersion) == "number" and d.internalVersion >= FOREIGN_FROM
     and d.internalVersionM33kAuras ~= d.internalVersion
@@ -227,9 +234,7 @@ local function TranslateAuraTrigger(t, report)
       if showOn == "showOnMissing" and t.unit ~= "multi" then
         t.combinePerUnit, t.perUnitMode, t.useGroup_count = true, "unaffected", nil
       else
-        if showOn == "showOnMissing" then
-          report.missing["Missing with Auto-clone on this unit"] = (report.missing["Missing with Auto-clone on this unit"] or 0) + 1
-        end
+        if showOn == "showOnMissing" then report.missingClones = report.missingClones + 1 end
         showOn = "showOnActive"            -- the clones are found auras
       end
     end
@@ -484,7 +489,7 @@ local function AdoptOne(d, report, lookup)
         elseif t.type ~= "aura2" and t.type ~= "aura" and t.type ~= "custom" then
           local proto = type(t.event) == "string" and Private.event_prototypes and Private.event_prototypes[t.event]
           if not proto then
-            local what = tostring(t.event or t.type)
+            local what = PlainWords(t.event or t.type)
             report.missing[what] = (report.missing[what] or 0) + 1
           end
         end
@@ -538,7 +543,7 @@ end
 -- children (before the import's version check), or one aura at PreAdd (quiet). Safe to call on any data.
 function ForeverImport.AdoptForeign(data, children, quiet)
   local report = { auras = 0, triggers = 0, missing = {}, conditions = {}, highlights = 0, specLoads = 0, filters = {},
-                   powerGates = 0, flowKept = 0, subTypes = {}, roleFilters = 0 }
+                   powerGates = 0, flowKept = 0, subTypes = {}, roleFilters = 0, missingClones = 0 }
   -- the import's own auras by id (its children are not saved yet), else the saved ones
   local byId = {}
   if type(data) == "table" and data.id ~= nil then byId[data.id] = data end
@@ -564,7 +569,7 @@ function ForeverImport.AdoptForeign(data, children, quiet)
     for what, n in pairs(report.missing) do kinds[#kinds + 1] = ("%s (%d)"):format(what, n) end
     table.sort(kinds)
     for what, n in pairs(report.conditions) do
-      parts[#parts + 1] = ("%s conditions (%d)"):format(CONDITION_NAMES[what] or what, n)
+      parts[#parts + 1] = ("%s conditions (%d)"):format(CONDITION_NAMES[what] or PlainWords(what), n)
     end
     if report.highlights > 0 then parts[#parts + 1] = ("aura highlight changes (%d)"):format(report.highlights) end
     table.sort(parts)
@@ -576,6 +581,10 @@ function ForeverImport.AdoptForeign(data, children, quiet)
     end
     if #parts > 0 then
       msg = msg .. " Not available here, so they stay inactive: " .. table.concat(parts, ", ") .. "."
+    end
+    if report.missingClones > 0 then
+      msg = msg .. (" Aura(s) Missing with Auto-Clone does not work on Multi-target here: %d trigger(s) show the targets that have the aura.")
+        :format(report.missingClones)
     end
     local filters = {}
     for key, n in pairs(report.filters) do filters[#filters + 1] = ("%s (%d)"):format(key, n) end
