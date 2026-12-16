@@ -61,6 +61,7 @@
 - *Interruptible* on a *Cast* trigger: *Not Interruptible* let every cast of other units through, as the game does not
   tell addons which ones can be interrupted. Now neither setting matches such a cast; untick it to see them all.
 - A display on one group member (party1, raid3) goes as that member leaves the group, also in a fight.
+- Renaming a group sorted by the time left no longer leaves its old row on the screen.
 - `%n` no longer shows the display's own name where the trigger names no spell (*Debuff Type*, for example).
 - A trigger of a kind EverAuras does not have, such as an imported *Range Check*, is named on the Display tab, with what
   to do about it.

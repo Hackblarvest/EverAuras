@@ -11413,7 +11413,8 @@ do
     end
   end
   -- A row sorted by the time left likewise: it is one container over all the children's spells, so the ones of a child on standby
-  -- are left out of its candidates until the child loads. With none of them loaded WeakAuras hides the group: left as it is.
+  -- are left out of its candidates until the child loads. With none of them loaded WeakAuras hides the group: left as it is, unless
+  -- another child keeps the group shown, one the row was planned without (it could not load then). Nothing goes through the row then.
   function Dyn.GateRow(st)
     local gp, on, which = st.gp, {}, {}
     for _, id in ipairs(gp.ids) do
@@ -11423,7 +11424,12 @@ do
       end
     end
     local key = table.concat(which, "\1")
-    if #which == 0 or st.rowOn == key then return end
+    if st.rowOn == key then return end
+    if #which == 0 then
+      local gdata, other = WA.GetData(st.gid), false
+      for _, id in ipairs(gdata and gdata.controlledChildren or {}) do other = other or WA.IsAuraLoaded(id) == true end
+      if not other then return end
+    end
     local candidate = {}
     for k, v in pairs(gp.candidate) do candidate[k] = v end
     candidate.includeSpellIDs = on
@@ -11744,6 +11750,13 @@ do
       Engine.LoadSounds()                  -- sounds now (at once, also in combat)
       Engine.PrepareStandby()              -- the frames of what may load in the next fight
     end)
+    -- A renamed group is drawn anew under its new name (WeakAuras has added it already). What it had under the old one goes: nothing
+    -- asks for that again.
+    Private.callbacks:RegisterCallback("Rename", function(_, _, old)
+      Retire(states[old])
+      states[old], lastSig[old] = nil, nil
+      if Dyn.members then Dyn.members[old] = nil end
+    end)
   end
 
   local function ParentOf(data)
@@ -11990,7 +12003,7 @@ do
     local ids = Dyn.Members(gdata)
     if #ids == 0 then return nil, T("the group has no loaded children") end
     local tplLook, unit, filterString, otherKey, w, h, first, kind, borderLooks, manualIcon
-    local union, unionList, spells = {}, {}, {}          -- spells: each child's own (Dyn.GateRow)
+    local union, unionList, spells, owned = {}, {}, {}, {}   -- spells: each child's own (Dyn.GateRow); owned: the same, for the signature
     -- the frames show more than one spell's name, or icon (Engine.DrawPlainSubs)
     local rowSpell, rowIcon, manySpells, manyIcons = nil, nil, false, false
     for _, id in ipairs(ids) do
@@ -12033,9 +12046,13 @@ do
         return nil, T("'%s' watches another unit or kind of aura than '%s'"):format(tostring(id), tostring(ids[1]))
       end
       spells[id] = p.candidate and p.candidate.includeSpellIDs or {}
+      local own = {}
       for sid in pairs(spells[id]) do
+        own[#own + 1] = sid
         if not union[sid] then union[sid] = true; unionList[#unionList + 1] = sid end
       end
+      table.sort(own)
+      owned[#owned + 1] = table.concat(own, ",")
       -- the one spell the child tracks, by its name (Name(s) stands for all of a spell's ranks, and keeps a typed or
       -- shift-clicked spell as its ID): another one, or none, means the frames show more than one spell
       local sp = Engine.SingleSpell(cd)
@@ -12092,7 +12109,7 @@ do
       plainSig[#plainSig + 1] = Engine.PlainSubText(fd, i, sub) and "1" or "0"
     end
     local sig = table.concat({ "sorted", tostring(gdata.sort), grow, tostring(space), tostring(limit),
-                               tostring(gdata.selfPoint), table.concat(ids, "\1"), table.concat(unionList, ","),
+                               tostring(gdata.selfPoint), table.concat(ids, "\1"), table.concat(owned, "/"),
                                tplLook, unit, filterString, otherKey, time and time.key or "",
                                first.durColor and first.durColor.key or "", tostring(manySpells), tostring(manyIcons),
                                table.concat(plainSig) }, "|")
@@ -13880,22 +13897,54 @@ end
 -- once (standbyTried: uid -> the plan), so one whose frame fails is said once. A few at a time: ten, or fewer when they take long
 -- (a group trigger's has a copy per member).
 Engine.standbyTried = setmetatable({}, { __mode = "v" })
+
+-- What all displays are asked to do at once, those that have their frame but are not loaded do in their turn here too: there can be
+-- hundreds of them, which makes one long frame, and nobody sees them. att.late: what is to be done, its spell names read again
+-- ("names") or also its copies made for the raid you are in ("raid"). Not while the options are open, as no turn comes then.
+function Engine.Later(region, att, what)
+  if not WA.IsAuraLoaded or WA.IsAuraLoaded(region.id) == true or InPreview() then return false end
+  if att.late ~= "raid" then att.late = what end
+  return true
+end
+function Engine.CatchUp(region)
+  local att = attachments[region]
+  local raid = att.late == "raid"
+  att.late = nil
+  local data = att.want and WA.GetData(region.id)
+  if not data then return end
+  Guard("sync", Engine.Sync, region, data)
+  if raid and Engine.NeedsRaid(att) then Schedule(region) end
+end
+-- a display on the whole raid that has yet to make its copies for it: made as it is applied while you are in one (Engine.ApplyCopies)
+function Engine.NeedsRaid(att)
+  return att.active and att.want and att.want.group and att.raidWanted and not att.raidBuilt
+end
+
 function Engine.RunStandby(last)
   if InPreview() or not (WA.IsAuraLoaded and Private.EnsureRegion and Private.GetDataByUID) then return end
   if not Engine.IsSafe() then Engine.standbyDirty = true; return end
   Engine.standbyDirty = nil
-  local todo = {}
+  -- first the ones that WeakAuras has loaded before their turn came, then copies for the raid, the frames still missing, spell names
+  local first, todo, rest = {}, {}, {}
+  for region, att in pairs(attachments) do
+    if att.late and WA.IsAuraLoaded(region.id) == true then table.insert(first, 1, region)
+    elseif att.late then table.insert(att.late == "raid" and first or rest, region) end
+  end
   for uid, plan in pairs(decided) do
     local data = plan and Engine.standbyTried[uid] ~= plan and Private.GetDataByUID(uid)
     local r = data and Private.regions[data.id]
     if data and WA.IsAuraLoaded(data.id) == false and not (r and r.region) then todo[#todo + 1] = uid end
   end
-  local most, ms, t0 = last and 40 or 10, last and 50 or 5, debugprofilestop and debugprofilestop()
-  for i, uid in ipairs(todo) do
-    if i > most or (t0 and debugprofilestop() - t0 > ms) then
-      if last then Engine.standbyDirty = true else Engine.PrepareStandby() end
-      break
-    end
+  local n, most, ms, t0 = 0, last and 40 or 10, last and 50 or 5, debugprofilestop and debugprofilestop()
+  local function Full()                     -- no room for one more in this frame: the others in the next one
+    n = n + 1
+    if n <= most and not (t0 and debugprofilestop() - t0 > ms) then return false end
+    if last then Engine.standbyDirty = true else Engine.PrepareStandby() end
+    return true
+  end
+  for _, region in ipairs(first) do if Full() then break end Engine.CatchUp(region) end
+  for _, uid in ipairs(todo) do
+    if Full() then break end
     Engine.standbyTried[uid] = decided[uid]
     xpcall(function()
       local data = Private.GetDataByUID(uid)
@@ -13905,6 +13954,7 @@ function Engine.RunStandby(last)
       if group and group.AddChild then group:AddChild(data.id) end
     end, Private.GetErrorHandlerUid(uid, "ForeverEngine standby"))
   end
+  for _, region in ipairs(rest) do if Full() then break end Engine.CatchUp(region) end
   Dyn.RunQueued()                           -- a group these frames, or the fight's own scan, planned anew: its other children
 end
 
@@ -13931,6 +13981,7 @@ function Engine.Flush()
   for region in pairs(pending) do pending[region] = nil; Apply(region) end
   FlushReadds()
   if Engine.standbyDirty then Engine.PrepareStandby() end
+  if Engine.spellsDirty then Engine.spellsDirty = nil; Engine.QueueSpells(0) end     -- put off in the fight (OnSpellbookChanged)
 end
 
 local function ScheduleAll()
@@ -14319,10 +14370,12 @@ function Private.ForeverSecretCustomError(data, context, message)
   if trig and trig.type == "custom" then custom = true end
   if not custom then return nil end
   -- remembered for the display's status text until it is added anew; the mark in the list follows, a frame later (this runs
-  -- inside WeakAuras' error handler)
+  -- inside WeakAuras' error handler). The first place stays: of two that stop in turn, perhaps on every frame, the text would be
+  -- written anew each time. Only a trigger takes it over from something else, as more hangs on it.
   local uid, place = data.uid, tostring(context or T("custom code"))
   if uid then Engine.secretAt[uid] = GetTime() end
-  if uid and Engine.secretCode[uid] ~= place then
+  local old = uid and Engine.secretCode[uid]
+  if uid and (not old or (n and not old:find("%d"))) then
     Engine.secretCode[uid] = place
     C_Timer.After(0, function()
       local r = Private.regions and Private.regions[data.id]
@@ -14640,6 +14693,8 @@ end
 local spellbookDirty = false
 local function OnSpellbookChanged()
   spellbookDirty = false
+  -- nothing it finds in a fight could be set up before the fight is over: read then, once (Engine.Flush)
+  if not Engine.IsSafe() then Engine.spellsDirty = true; return end
   spellbookGen = spellbookGen + 1
   RefreshSpellbook()
   for uid in pairs(nameWatch) do
@@ -14654,21 +14709,26 @@ local function OnSpellbookChanged()
       end
     end
   end
+  local later = false
   for region, att in pairs(attachments) do
     if att.want then
       local data = WA.GetData(region.id)
       if data and data.foreverEngineRange == true then att.sig = nil end   -- re-validate the range spell
-      if data and (att.want.byName or att.sig == nil) then Engine.Sync(region, data) end
+      if data and (att.want.byName or att.sig == nil) then
+        if Engine.Later(region, att, "names") then later = true else Engine.Sync(region, data) end
+      end
     end
   end
   FlushReadds()
+  if later then Engine.PrepareStandby() end
 end
 
-QueueSpellbookRefresh = function()
+QueueSpellbookRefresh = function(wait)
   if spellbookDirty then return end
   spellbookDirty = true
-  C_Timer.After(0.3, OnSpellbookChanged)     -- SPELLS_CHANGED bursts at login; coalesce
+  C_Timer.After(wait or 0.3, OnSpellbookChanged)     -- SPELLS_CHANGED bursts at login; coalesce
 end
+Engine.QueueSpells = QueueSpellbookRefresh
 
 ---------------------------------------------------------------------------- events
 -- whether a display has a container on this unit ("group": on a party or raid token): its own, or a link of its window's
@@ -14764,8 +14824,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
   if unit then LearnFromUnit(unit) end
   local roster = event == "GROUP_ROSTER_UPDATE"
   if unit or roster or event == "PLAYER_ENTERING_WORLD" then pcall(Dyn.UpdateUnit, unit) end
-  -- you are in a raid: displays on the whole raid make their raid copies now (in combat: as it ends, Flush)
-  local inRaid = (roster or event == "PLAYER_ENTERING_WORLD") and Engine.InRaid()
+  -- you are in a raid: displays on the whole raid make their raid copies now (in combat: as it ends, Flush), the ones not loaded in
+  -- their turn
+  local inRaid, later = (roster or event == "PLAYER_ENTERING_WORLD") and Engine.InRaid(), false
   for region, att in pairs(attachments) do
     -- Inbound secure delegate, PoC-verified in combat. The container refreshes itself only on
     -- UNIT_AURA/UNIT_FACTION/UNIT_FLAGS/PLAYER_REGEN_*; unit swaps are our job, for every container of
@@ -14779,9 +14840,11 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         if att.copyLayout == "frame" then Engine.QueueRosterPlace() else Engine.QueueGate() end
       end
     end
-    local g = inRaid and att.active and att.want and att.want.group
-    if g and att.raidWanted and not att.raidBuilt then Schedule(region) end
+    if inRaid and Engine.NeedsRaid(att) then
+      if Engine.Later(region, att, "raid") then later = true else Schedule(region) end
+    end
   end
+  if later then Engine.PrepareStandby() end
   -- a group trigger's sounds follow the members it watches: registered again at once, also in combat (should the
   -- game refuse them in a fight, ApplySounds leaves soundSig nil for the retries above)
   if roster or event == "PLAYER_ENTERING_WORLD" then Engine.RosterSounds() end
