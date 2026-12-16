@@ -4014,7 +4014,8 @@ do
         if sub.text_visible == false then
           if key ~= "text_visible" or not chg.value then return nil end
           local words = Trim(tostring(sub.text_text or ""))
-          local reads = Takes(data, words, aura)
+          -- (also behind a first trigger that has no such value to give, such as In Combat: hidden there too, Engine.WordsOnly)
+          local reads = Takes(data, words, aura) or not always and Engine.ReadsAuraOnly(data, plan, words)
           -- what it shows then: the condition's words, or its own with those custom code may give it
           local given = (reads or words == "") and (Engine.GivenWords(data, i) or Engine.WAText(data, i) and words) or nil
           if reads and not given then return always and "text" or live and "lost" or nil, name end
