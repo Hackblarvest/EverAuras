@@ -558,7 +558,9 @@ function ForeverImport.AdoptForeign(data, children, quiet)
   end
   if any and not quiet and WA.prettyPrint then
     local parts = {}
-    for what, n in pairs(report.missing) do parts[#parts + 1] = ("%s (%d)"):format(what, n) end
+    local kinds = {}
+    for what, n in pairs(report.missing) do kinds[#kinds + 1] = ("%s (%d)"):format(what, n) end
+    table.sort(kinds)
     for what, n in pairs(report.conditions) do
       parts[#parts + 1] = ("%s conditions (%d)"):format(CONDITION_NAMES[what] or what, n)
     end
@@ -566,6 +568,10 @@ function ForeverImport.AdoptForeign(data, children, quiet)
     table.sort(parts)
     local msg = ("Aura string from ForeverAuras: %d aura(s) brought over, %d aura trigger(s) now use the Aura trigger.")
       :format(report.auras, report.triggers)
+    if #kinds > 0 then   -- by its type: skipped, or an empty Conditions trigger (KeepLostKinds)
+      msg = msg .. " Not available here: " .. table.concat(kinds, ", ")
+        .. ". Such a trigger is never active, or always active where its type exists here; the Display tab says which."
+    end
     if #parts > 0 then
       msg = msg .. " Not available here, so they stay inactive: " .. table.concat(parts, ", ") .. "."
     end

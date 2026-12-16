@@ -2479,6 +2479,925 @@ function Engine.CrowdControlNote(data)
   return nil
 end
 
+---------------------------------------------------------------------------- a display's triggers that are not Aura triggers
+-- What the game keeps secret from addons in them, in the words of the options: a filter that WeakAuras skips or that never
+-- matches, a condition that never matches, a combat log that no longer comes. Read from the saved settings, from WeakAuras'
+-- own trigger prototypes (Prototypes.lua) and from what the game answers at any time about a resource or about the trigger's
+-- own spell; no trigger and no custom code is run here, and nothing is asked about spells only enemies use (the client may
+-- not know one, and closes). The sentences hold for the triggers as EverAuras patches them (engine_hunks.PROTOTYPES_HUNKS).
+--
+-- The level of a trigger, worst first:
+--   never    it cannot become active
+--   combat   not in a fight, right otherwise
+--   always   it is active when it should not be: its filter is skipped, or a condition on it was to hide the display
+--   part     active as it should be, but a condition or part of a filter reads what the game keeps secret
+--   code     custom code decides
+--   unknown  nobody knows: nothing is claimed
+--   works    nothing it reads is known to be secret
+-- KIND has an entry for every kind of trigger in which something can be secret, PLAIN names the kinds that read nothing
+-- secret, UNKNOWN the ones nobody could check; the triggers that show what another addon sends are found by their category
+-- ('Other Addons'). A kind in none of them claims nothing either.
+do
+  local RANK = { never = 1, combat = 2, always = 3, part = 4, code = 5, unknown = 6, works = 7 }
+  local KIND = {}
+  Engine.TRIGGER_KINDS = {
+    KIND = KIND,
+    PLAIN = {
+      ["Faction Reputation"] = true, ["Experience"] = true, ["Money"] = true, ["Currency"] = true, ["Location"] = true,
+      ["Cooldown Ready (Spell)"] = true, ["Cooldown Progress (Item)"] = true, ["Cooldown Progress (Equipment Slot)"] = true,
+      ["Cooldown Ready (Item)"] = true, ["Cooldown Ready (Equipment Slot)"] = true, ["Swing Timer"] = true,
+      ["Talent Known"] = true, ["Spell Known"] = true, ["Queued Action"] = true, ["Pet Behavior"] = true,
+      ["Stance/Form/Aura"] = true, ["Item Count"] = true, ["Weapon Enchant"] = true, ["Item Equipped"] = true,
+      ["Item Type Equipped"] = true, ["Item Bonus Id Equipped"] = true, ["Item Set"] = true, ["Equipment Set"] = true,
+      ["Ready Check"] = true, ["Combat Events"] = true, ["Encounter Events"] = true, ["Forever Mana Regen"] = true,
+    },
+    UNKNOWN = { ["Spell Activation Overlay"] = true },
+  }
+
+  -- the kinds in which something is secret in a fight only
+  local FIGHT = { ["Cooldown Progress (Spell)"] = true, ["Charges Changed"] = true, ["Action Usable"] = true, ["Global Cooldown"] = true,
+                  ["Character Stats"] = true, ["Totem"] = true }
+  -- Whether a display is there only in a fight (want = true) or never in one (false): its Load tab says so by 'In Combat', or it
+  -- needs all of its triggers and a Conditions trigger does. 'Secret Restrictions Active' set to no leaves out every fight too;
+  -- set to yes it is no such limit, as it also holds between the fights of a PvP match.
+  local function FightOnly(data, want)
+    if type(data) ~= "table" then return false end
+    local l = type(data.load) == "table" and data.load or {}
+    if l.use_combat == want or not want and l.use_addonRestrictionsActive == false then return true end
+    local trs = type(data.triggers) == "table" and data.triggers or {}
+    if trs.disjunctive == "custom" or trs.disjunctive == "any" and #trs > 1 then return false end
+    for _, tr in ipairs(trs) do
+      local t = type(tr) == "table" and tr.trigger
+      if type(t) == "table" and t.type == "unit" and t.event == "Conditions"
+         and (t.use_incombat == want or not want and t.use_secret_state == false) then return true end
+    end
+    return false
+  end
+  -- What the game hides in a fight only does not matter to a display that is never there in one.
+  function Engine.OnlyOutOfCombat(data) return FightOnly(data, false) end
+  -- A check of a condition that can never be true on this display, as it asks for a fight or for none where the display is only
+  -- there in the other.
+  local function RuledOut(data, check, depth)
+    if type(check) ~= "table" or (depth or 0) > 20 then return false end
+    if check.variable == "AND" or check.variable == "OR" then
+      local n, out = 0, 0
+      for _, c in ipairs(type(check.checks) == "table" and check.checks or {}) do
+        n, out = n + 1, out + (RuledOut(data, c, (depth or 0) + 1) and 1 or 0)
+      end
+      return out > 0 and (check.variable == "AND" or out == n)
+    end
+    if check.trigger ~= -1 or check.variable ~= "incombat" then return false end
+    local v = tonumber(check.value)
+    return v == 0 and FightOnly(data, true) or v == 1 and FightOnly(data, false) or false
+  end
+
+  local function Proto(event) return type(event) == "string" and (Private.event_prototypes or {})[event] or nil end
+  -- an option's name without its little pictures and colours
+  local function Bare(s)
+    return (tostring(s):gsub("|T.-|t%s*", ""):gsub("|A.-|a%s*", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|", ""))
+  end
+  local function Arg(event, name)
+    local p = Proto(event)
+    for _, a in ipairs(p and type(p.args) == "table" and p.args or {}) do
+      if a.name == name then return a end
+    end
+  end
+  -- in single quotes, as the Trigger tab and the Conditions tab show it
+  local function Label(event, name)
+    local a = Arg(event, name)
+    return "'" .. Bare(a and type(a.display) == "string" and a.display or name) .. "'"
+  end
+  -- whether WeakAuras builds a test from this option (GenericTrigger.lua ConstructTest): offered by this trigger, ticked,
+  -- and with a value
+  local function Tested(t, event, name)
+    local on, v, a = t["use_" .. name], t[name], Arg(event, name)
+    if a then
+      local offered = a.enable
+      if type(offered) == "function" then
+        local ok, r = pcall(offered, t)
+        offered = ok and r
+      end
+      if a.enable ~= nil and not offered then return false end
+      if a.type == "tristate" or a.type == "multiselect" then return on ~= nil end
+      if a.type == "toggle" then return on and true or false end
+    end
+    if not on or v == nil then return false end
+    if a and a.multiEntry then return type(v) == "table" and #v > 0 end
+    return type(v) ~= "table" or next(v) ~= nil
+  end
+  local function Filters(t, event, names)
+    local out = {}
+    for _, n in ipairs(names) do
+      if Tested(t, event, n) then out[#out + 1] = Label(event, n) end
+    end
+    return #out > 0 and table.concat(out, ", ") or nil
+  end
+  -- the conditions every trigger with a time or an amount has (GenericTrigger.lua commonConditions)
+  local COMMON = { expirationTime = "Remaining Duration", duration = "Total Duration", value = "Progress Value", total = "Progress Total" }
+  -- Which of `names` the display's conditions read from trigger i, as the Conditions tab names them; nil for none. Only
+  -- conditions that change something count. The second answer is what they do to the display's alpha: alpha (they change it),
+  -- hides (one that can never match was to set it to 0), shows (... to more), otherwise (another one that can match sets it).
+  -- done: a change the game already makes by itself (see PowerNotes) does not count, nor does a condition that cannot come true
+  -- on this display anyway.
+  local function Reads(data, i, event, names, done)
+    local want, seen, out, does = {}, {}, {}, {}
+    for _, n in ipairs(names) do want[n] = true end
+    -- collects the names; answers whether it reads one, and whether it can never match because of that
+    local function Walk(check, depth)
+      if type(check) ~= "table" or depth > 20 then return false, false end
+      local v = check.variable
+      if v == "AND" or v == "OR" then                                    -- several checks (others may have some left over)
+        local reads, dead, n = false, 0, 0
+        for _, c in ipairs(type(check.checks) == "table" and check.checks or {}) do
+          if not RuledOut(data, c) then
+            local hit, d = Walk(c, depth + 1)
+            reads, n, dead = reads or hit, n + 1, dead + (d and 1 or 0)
+          end
+        end
+        return reads, dead > 0 and (v == "AND" or dead == n)
+      end
+      if check.trigger ~= i or v == nil or not want[v] then return false, false end
+      if not seen[v] then
+        seen[v] = true
+        out[#out + 1] = COMMON[v] and "'" .. T(COMMON[v]) .. "'" or Label(event, v)
+      end
+      return true, true
+    end
+    for _, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
+      local acts, alpha = false, nil
+      for _, change in ipairs(type(c) == "table" and type(c.changes) == "table" and c.changes or {}) do
+        if type(change) == "table" and change.property ~= nil and not (done and done(change)) then
+          acts = true
+          if change.property == "alpha" then alpha = tonumber(change.value) or 0 end
+        end
+      end
+      if acts and not RuledOut(data, c.check) then
+        local reads, dead = Walk(c.check, 0)
+        if alpha and reads then does.alpha = true end
+        if alpha and dead then does[alpha > 0 and "shows" or "hides"] = true
+        elseif alpha and alpha > 0 then does.otherwise = true end
+      end
+    end
+    if #out == 0 then return nil end
+    return table.concat(out, ", "), does
+  end
+  -- What conditions that never match mean for the display: one that was to hide it leaves it there ("shown": "always", whatever
+  -- other trigger it has); one that was to show a display whose Alpha is 0 leaves it hidden (at: "never" where the value is secret
+  -- at all times, or "combat").
+  local function Weight(data, does, at)
+    if does.hides then return "shown" end
+    return does.shows and not does.otherwise and tonumber(data.alpha) == 0 and at or "part"
+  end
+
+  -- What the game itself says about a resource or a spell, at any time and not for the moment only: true when it never hides
+  -- it, false when it does (always, or as in a fight), nil when it cannot be asked.
+  local function NeverHides(fn, arg)
+    if type(fn) ~= "function" or arg == nil then return nil end
+    local ok, level = pcall(fn, arg)
+    if not ok or issecretvalue(level) or type(level) ~= "number" then return nil end
+    return level == (Enum and Enum.SecrecyLevel and Enum.SecrecyLevel.NeverSecret or 0)
+  end
+  -- the spell a trigger asks about, as WeakAuras resolves it (GenericTrigger.lua GetEffectiveSpellId); nil for none, or for a
+  -- name the game does not know on this character
+  local function OwnSpell(t)
+    local s = t.spellName
+    if type(s) ~= "number" and type(s) ~= "string" or s == 0 or s == "" then return nil end
+    local ok, id = pcall(function()
+      return Private.ExecEnv.GetEffectiveSpellId(s, t.use_exact_spellName and true or false, not t.use_ignoreoverride)
+    end)
+    if not ok then id = s end
+    if issecretvalue(id) then return nil end
+    return tonumber(id)
+  end
+  local function OpenCooldown(t)
+    return NeverHides(C_Secrets and C_Secrets.GetSpellCooldownSecrecy, OwnSpell(t))
+  end
+  -- whether the trigger's spell has charges: the number of charges is secret in a fight, for a spell without any WeakAuras
+  -- counts 1 when it is ready and 0 when it is not; nil when the game does not know the spell
+  local function HasCharges(t)
+    local id = OwnSpell(t)
+    if not id or not (C_Spell and C_Spell.GetSpellCharges) then return nil end
+    local ok, info = pcall(C_Spell.GetSpellCharges, id)
+    if not ok then return nil end
+    return type(info) == "table"
+  end
+
+  local OWN = { player = true, pet = true }
+  local MIXED = { group = true, party = true, raid = true }        -- you are one of them
+  -- "own": you or your pet, "mixed": you among others, "other"
+  local function Whose(t, default)
+    local u = tostring(t.unit or default or ""):lower()
+    return OWN[u] and "own" or (MIXED[u] or u == "") and "mixed" or "other"
+  end
+  -- something nobody can vouch for: the options' names, for the one sentence about it (Engine.NoAuraText)
+  local function Doubt(r, labels)
+    if labels then r.doubt = (r.doubt and r.doubt .. ", " or "") .. labels end
+  end
+  -- A unit that is another one's target, such as targettarget or boss1target: who it is, the game does not tell in dungeons
+  -- and raids.
+  local function Compound(unit) return type(unit) == "string" and unit:lower():find("%S%-?target$") ~= nil end
+  -- The name and the NPC ID of a creature are secret in dungeons and raids, at all times; a player's, your group's and its pets'
+  -- are not. Then no creature matches, or every one where the filter only excludes some with '-' (ParseNameCheck,
+  -- ParseStringCheck).
+  local function Identity(t, i, data, add, default, names)
+    local u = tostring(t.unit or default):lower()
+    if OWN[u] or MIXED[u] or not Compound(u) and (u:find("^party%a*%d") or u:find("^raid%a*%d") or u:find("^arena")) then return end
+    names = names or { "namerealm", "name", "npcId" }
+    local f = Filters(t, t.event, names)
+    local c = not f and Reads(data, i, t.event, names)
+    if f or c then
+      add("part", (f and T("in dungeons and raids the game keeps the names and NPC IDs of creatures secret from addons, so its filter (%s) does not work there.")
+        or T("in dungeons and raids the game keeps the names and NPC IDs of creatures secret from addons, so conditions on them (%s) do not work there.")):format(f or c),
+        T("in dungeons and raids it cannot check the name or NPC ID of a creature"))
+    end
+  end
+  -- Away from Keyboard and Do Not Disturb are secret in boss fights and PvP matches, for you too. Nobody is away in one, so only
+  -- a filter that wants somebody who is not can miss something there.
+  local function Away(t, data, add)
+    if Engine.OnlyOutOfCombat(data) then return end
+    local f = {}
+    for _, n in ipairs({ "afk", "dnd" }) do
+      if t["use_" .. n] == false and Tested(t, t.event, n) then f[#f + 1] = Label(t.event, n) end
+    end
+    if #f == 0 then return end
+    add("part", T("in boss fights and PvP matches the game keeps it secret from addons who is away or does not want to be disturbed, so its filter (%s) does not match there."):format(table.concat(f, ", ")),
+      T("in boss fights and PvP matches it cannot check who is away"))
+  end
+  -- Raid Mark and In Range: WeakAuras took both options out, as the game never tells them (Prototypes.lua, commented out); a
+  -- saved filter is no longer tested.
+  local function Skipped(t, add)
+    local names = {}
+    if t.use_raidMarkIndex ~= nil and t.raidMarkIndex ~= nil then names[1] = T("Raid Mark") end
+    if t.use_inRange and MIXED[t.unit or ""] then names[#names + 1] = T("In Range") end
+    if #names == 0 then return end
+    add("always", T("the game never tells addons a unit's raid mark or whether it is in range, so this filter is skipped: %s. The trigger is active without it.")
+      :format("'" .. table.concat(names, "', '") .. "'"), T("its filter on %s is skipped: the game never tells addons"):format(table.concat(names, T(" and "))))
+  end
+
+  KIND["Unit Characteristics"] = function(t, i, data, add, r)
+    Skipped(t, add)
+    Identity(t, i, data, add, "target")
+    if t.use_unitisunit and (Compound(t.unit or "target") or Compound(t.unitisunit)) then
+      add("part", T("in dungeons and raids the game does not tell addons who a unit such as 'targettarget' is, so its filter (%s) does not match there."):format(Label(t.event, "unitisunit")),
+        T("in dungeons and raids it cannot check who a unit such as 'targettarget' is"))
+    end
+    Away(t, data, add)
+  end
+
+  KIND["Health"] = function(t, i, data, add, r)
+    -- WeakAuras no longer offers a filter on health, and skips one that is still saved (Prototypes.lua: hidden, test "true")
+    local amounts, f = { "health", "percenthealth", "deficit", "maxhealth", "absorb", "healabsorb" }, {}
+    for _, n in ipairs(amounts) do
+      if t["use_" .. n] and t[n] ~= nil and (type(t[n]) ~= "table" or next(t[n]) ~= nil) then f[#f + 1] = Label("Health", n) end
+    end
+    if #f > 0 then
+      add("always", T("the game always keeps health secret from addons, so its filter (%s) is skipped: the trigger is active whenever the unit is there. A bar or a text can still show the health, but no display can show or hide by it so far.")
+        :format(table.concat(f, ", ")), T("its health filter is skipped: the game keeps health secret, so it shows whenever the unit is there"))
+    end
+    amounts[#amounts + 1], amounts[#amounts + 2] = "value", "total"
+    local c, does = Reads(data, i, "Health", amounts)
+    if c then
+      add(Weight(data, does, "never"), T("the game always keeps health secret from addons, so conditions on it (%s) never match."):format(c),
+        T("conditions on health never match: the game keeps it secret"))
+    end
+    Skipped(t, add)
+    Identity(t, i, data, add, "player")
+  end
+
+  local RESOURCE = { [0] = "mana", [1] = "rage", [2] = "focus", [3] = "energy", [4] = "combo points", [10] = "alternate power" }
+  -- 'Hide by the resource' and 'Colour below a threshold' (ForeverEngineAuraOptions.lua, ForeverGate.lua): the game compares
+  local GATE_POWER = { [0] = true, [1] = true, [2] = true, [3] = true }
+  local GATE_UNIT = { player = true, target = true, focus = true, pet = true }
+  local GATE_HIDE = { icon = true, aurabar = true, progresstexture = true, texture = true, text = true }
+  local GATE_COLOR = { icon = true, aurabar = true }
+  -- the setting of 'Hide by the resource' that does what the filter on 'Power (%)' was to do; nil when it has none for it
+  local function HideInstead(t)
+    if Filters(t, "Power", { "power", "deficit", "maxpower" }) then return nil end
+    local op, at = t.percentpower_operator, t.percentpower
+    if type(op) ~= "table" or type(at) ~= "table" or #at ~= 1 then return nil end
+    local x = tonumber(at[1])
+    op = op[1]
+    if not x then return nil end
+    if x == 100 and (op == "<" or op == "~=") then return T("While full") end
+    if x < 1 or x > 99 or x % 1 ~= 0 then return nil end
+    if op == "<" or op == "<=" then return T("At or above the threshold, %d%%"):format(x) end
+    if op == ">" or op == ">=" then return T("Below the threshold, %d%%"):format(x) end
+  end
+  -- whether the filter lets through a plain 0, which a unit without the resource answers (WeakAuras makes a maximum of 1 of it)
+  local function PassesZero(t, names)
+    for _, n in ipairs(names) do
+      if Tested(t, "Power", n) then
+        local ops, z = t[n .. "_operator"], n == "maxpower" and 1 or 0
+        for k, v in ipairs(type(t[n]) == "table" and t[n] or { t[n] }) do
+          local op, x = type(ops) == "table" and ops[k] or type(ops) == "string" and ops or "==", tonumber(v) or 0
+          if not (op == "<" and z < x or op == "<=" and z <= x or op == ">" and z > x or op == ">=" and z >= x or op == "==" and x == z
+                  or op == "~=" and x ~= z) then return false end
+        end
+      end
+    end
+    return true
+  end
+  local function PowerNotes(t, i, data, add, r, names, ptype)
+    local unit = tostring(t.unit or "player"):lower()
+    local reads = { "value" }
+    -- the most a unit can have is secret too, but for you and your pet; in a group that is one of them
+    if MIXED[unit] then Doubt(r, Filters(t, t.event, { "maxpower" }))
+    elseif not OWN[unit] then names[#names + 1], reads[2] = "maxpower", "total" end
+    for _, n in ipairs(names) do reads[#reads + 1] = n end
+    local ask, open, main = C_Secrets and C_Secrets.GetPowerTypeSecrecy, nil, ptype
+    if not ptype then
+      -- no Power Type chosen: the unit's main resource
+      local ok, own = pcall(function() return OWN[unit] and UnitPowerType(unit) or nil end)
+      main = ok and not issecretvalue(own) and type(own) == "number" and own or nil
+    end
+    if main then
+      open = NeverHides(ask, main)
+    else
+      open = NeverHides(ask, 0) and NeverHides(ask, 1) and NeverHides(ask, 3)
+    end
+    local f = Filters(t, t.event, names)
+    -- 'Hide by the resource' and 'Colour below a threshold' already set for this resource: the game does what the condition
+    -- was to do
+    local set = t.event == "Power" and (data.foreverPowerUnit or "player") == unit and (tonumber(data.foreverPowerType) or 0) == main
+    local hidden, coloured = set and data.foreverPowerHide and GATE_HIDE[data.regionType], set and data.foreverPowerColor and GATE_COLOR[data.regionType]
+    local c, does = Reads(data, i, t.event, reads, function(change)
+      if change.property == "alpha" then return hidden and (tonumber(change.value) or 0) == 0 end
+      return coloured and (change.property == "color" or change.property == "barColor")
+    end)
+    if open or not (f or c) then return end
+    if open == nil and ptype ~= 0 then Doubt(r, f or c) return end        -- the game could not be asked
+    local what = ptype and RESOURCE[ptype] and T(RESOURCE[ptype]) or T("this resource")
+    local them = ptype == 4                                              -- (combo points)
+    local gate = t.event == "Power" and GATE_HIDE[data.regionType] and GATE_UNIT[unit] and (ptype == nil or GATE_POWER[ptype])
+    if f then
+      -- (with 'Any Triggers' or an activation of its own the option would hide the display for its other triggers too)
+      local trs = data.triggers
+      local whole = #trs == 1 or trs.disjunctive ~= "any" and trs.disjunctive ~= "custom"
+      local instead = whole and gate and HideInstead(t)
+      local how = instead and " " .. T("Untick the filter and use 'Hide by the resource' on the Display tab instead, where the game compares (Hide: %s)."):format(instead)
+                  or whole and " " .. T("Untick the filter: the amount can still be shown.") or ""
+      local short = instead and T("its filter on %s does not match: the game keeps it secret (use 'Hide by the resource' on the Display tab)")
+                    or them and T("its filter on %s does not match: the game keeps them secret") or T("its filter on %s does not match: the game keeps it secret")
+      if OWN[unit] or not PassesZero(t, names) then
+        add("never", T("the game keeps %s secret from addons, also out of combat, so its filter (%s) does not match and the trigger is not active."):format(what, f)
+          .. how, short:format(what))
+      else
+        -- a unit without the resource answers 0, and lets this filter through
+        add("part", T("the game keeps %s secret from addons, also out of combat, so its filter (%s) does not match on a unit that has it."):format(what, f)
+          .. how, short:format(what))
+      end
+    else
+      local how = gate and (does.alpha and not hidden and T("'Hide by the resource' on the Display tab lets the game compare.")
+                  or GATE_COLOR[data.regionType] and not coloured and T("'Colour below a threshold' on the Display tab lets the game compare."))
+      add(Weight(data, does, "never"), (them and T("the game keeps %s secret from addons, also out of combat, so conditions on them (%s) do not match.")
+                   or T("the game keeps %s secret from addons, also out of combat, so conditions on it (%s) do not match.")):format(what, c) .. (how and " " .. how or ""),
+        (them and T("conditions on %s do not match: the game keeps them secret") or T("conditions on %s do not match: the game keeps it secret")):format(what))
+    end
+  end
+  KIND["Power"] = function(t, i, data, add, r)
+    PowerNotes(t, i, data, add, r, { "power", "percentpower", "deficit" }, t.use_powertype and tonumber(t.powertype) or nil)
+    Skipped(t, add)
+    Identity(t, i, data, add, "player")
+  end
+  KIND["Alternate Power"] = function(t, i, data, add, r)
+    PowerNotes(t, i, data, add, r, { "power" }, 10)
+    Skipped(t, add)
+    Identity(t, i, data, add, "player")
+  end
+
+  local function CastConditions(i, data, add, event, names)
+    local c, does = Reads(data, i, event, names)
+    if c then
+      add(Weight(data, does, "never"), T("the game keeps the casts of everyone but you and your pet secret from addons, so conditions on them (%s) do not match."):format(c),
+        T("conditions on other units' casts do not match: the game keeps them secret"))
+    end
+  end
+  KIND["Cast"] = function(t, i, data, add, r)
+    local whose = Whose(t, "player")
+    local f = Filters(t, "Cast", { "spellNames", "spellIds", "interruptible", "remaining" })
+    -- whom the caster targets (a unit such as target-target); whether the game hides your own target there too is not known
+    local to = Filters(t, "Cast", { "destUnit", "destNameRealm" })
+    local c = not to and Reads(data, i, "Cast", { "destUnit", "destNameRealm" })
+    if whose == "own" then
+      Doubt(r, to or c)
+    elseif to or c then
+      add("part", (to and T("in dungeons and raids the game does not tell addons whom the caster targets, so its filter (%s) does not match there.")
+        or T("in dungeons and raids the game does not tell addons whom the caster targets, so conditions on it (%s) do not match there.")):format(to or c),
+        T("in dungeons and raids it cannot check whom the caster targets"))
+    end
+    if whose == "own" then
+      f = nil                                                            -- readable, in a fight too
+    elseif f then
+      add("part", whose == "mixed"
+        and T("the game keeps the casts of everyone but you and your pet secret from addons, so its filter (%s) matches only your own casts and the few spells Blizzard leaves readable ('Browse never-secret casts' on the Trigger tab)."):format(f)
+        or T("the game keeps the casts of everyone but you and your pet secret from addons, so its filter (%s) matches only the few spells Blizzard leaves readable ('Browse never-secret casts' on the Trigger tab). Untick it to show every cast, with its name, icon and time."):format(f),
+        T("its filter on other units' casts matches only the few spells Blizzard leaves readable"))
+    elseif not t.use_inverse then
+      CastConditions(i, data, add, "Cast", { "spellId", "spell", "interruptible", "expirationTime", "duration" })
+    end
+    Skipped(t, add)
+    Identity(t, i, data, add, "player", { "sourceNameRealm", "npcId" })
+  end
+  KIND["Spell Cast Succeeded"] = function(t, i, data, add)
+    local whose = Whose(t)
+    if whose == "own" then return end
+    local f = Filters(t, "Spell Cast Succeeded", { "spellNames", "spellId" })
+    if f then
+      add("part", (whose == "mixed"
+        and T("the game keeps the spells of everyone but you and your pet secret from addons, so its filter (%s) matches only your own casts and the few Blizzard leaves readable.")
+        or T("the game keeps the spells of everyone but you and your pet secret from addons, so its filter (%s) matches only the few Blizzard leaves readable.")):format(f),
+        T("its filter on other units' casts matches only the few spells Blizzard leaves readable"))
+    else
+      CastConditions(i, data, add, "Spell Cast Succeeded", { "spellId" })
+    end
+  end
+
+  KIND["Threat Situation"] = function(t, i, data, add, r)
+    local names = { "status", "aggro", "threatpct", "rawthreatpct", "threatvalue" }
+    if t.unit ~= "none" then
+      local f, c = Filters(t, "Threat Situation", names), nil
+      names[#names + 1], names[#names + 2] = "value", "total"
+      c = Reads(data, i, "Threat Situation", names)
+      if f or c then
+        add("part", (f and T("against bosses the game can keep your threat secret from addons; its filter (%s) then does not match. Unit 'At Least One Enemy' still tells whether you have aggro.")
+          or T("against bosses the game can keep your threat secret from addons; conditions on it (%s) then do not match. Unit 'At Least One Enemy' still tells whether you have aggro.")):format(f or c),
+          T("against bosses the game can keep your threat secret; what it checks of it then does not match"))
+      end
+      Identity(t, i, data, add, "target")
+    end
+  end
+
+  -- a spell's cooldown: its time and its charges are secret in a fight, whether it is ready never is
+  local function CooldownConditions(t, i, data, add, r, event, names, charges)
+    if charges then names[#names + 1] = "charges" end
+    local c, does = Reads(data, i, event, names)
+    if c then
+      add(Weight(data, does, "combat"), T("in combat the game keeps the time and charges of a cooldown secret from addons, so conditions on them (%s) do not match there."):format(c)
+        .. (event == "Cooldown Progress (Spell)" and " " .. T("Conditions on 'On Cooldown' and 'Is Ready' do.") or ""),
+        T("in combat it cannot check the time and charges of a cooldown"))
+    end
+    -- the last change of the charges seen before the fight goes on counting in it
+    if charges then Doubt(r, (Reads(data, i, event, { "chargeGainTime", "chargeLostTime" }))) end
+    if charges == nil then Doubt(r, (Reads(data, i, event, { "charges" }))) end
+  end
+  KIND["Cooldown Progress (Spell)"] = function(t, i, data, add, r)
+    local ev, show = "Cooldown Progress (Spell)", t.genericShowOn
+    if OpenCooldown(t) then return end
+    local charges = HasCharges(t)
+    -- tested whatever Show is set to (the prototype's init)
+    if t.use_trackcharge and t.trackcharge ~= nil and t.trackcharge ~= "" then
+      if charges then
+        add("combat", T("in combat the game keeps the number of charges secret from addons, so %s does not show there. Untick it to see the cooldown."):format(Label(ev, "trackcharge")),
+          T("in combat it cannot check the charges of a cooldown"))
+      else
+        Doubt(r, Label(ev, "trackcharge"))
+      end
+      return
+    end
+    local f = charges and Tested(t, ev, "charges") and Label(ev, "charges") or nil
+    if Tested(t, ev, "spellCount") then f = (f and f .. ", " or "") .. Label(ev, "spellCount") end
+    if charges == nil then Doubt(r, Filters(t, ev, { "charges" })) end
+    if f then
+      add("combat", T("in combat the game keeps the number of charges secret from addons, so its filter (%s) does not match there. The number itself can be shown (%%s)."):format(f),
+        T("in combat it cannot check the charges of a cooldown"))
+      return
+    end
+    local op, x = t.remaining_operator or "==", tonumber(t.remaining) or 0
+    -- (a limit that every time left passes, such as >= 0, or all but for an instant, such as ~= 5, changes nothing)
+    if Tested(t, ev, "remaining") and not (op == ">=" and x <= 0 or op == ">" and x < 0 or op == "~=" and x ~= 0) then
+      -- WeakAuras compares the limit with 0 while it cannot know the time
+      local short = T("in combat it cannot check the time left of a cooldown")
+      if not (op == "<" and 0 < x or op == "<=" and 0 <= x or op == ">" and 0 > x or op == ">=" and 0 >= x or op == "==" and x == 0 or op == "~=" and x ~= 0) then
+        add("combat", T("in combat the game keeps the time left of a cooldown secret from addons, so 'Remaining Time' cannot be checked there and the trigger is not active. Untick it to see the cooldown."), short)
+        return
+      elseif show == "showAlways" then
+        add("always", T("in combat the game keeps the time left of a cooldown secret from addons, so 'Remaining Time' cannot be checked there: the trigger is then always active."), short)
+      else
+        add("always", T("in combat the game keeps the time left of a cooldown secret from addons, so 'Remaining Time' cannot be checked there: the trigger is then active for the whole cooldown."), short)
+      end
+    end
+    if charges and t.track ~= "cooldown" and (show ~= "showAlways" or Reads(data, i, ev, { "onCooldown" })) then
+      add("part", T("in combat the game tells addons only whether a spell is ready, so a spell with charges counts as on cooldown there only while it has no charge left."),
+        T("in combat a spell with charges counts as on cooldown only while it has no charge left"))
+    end
+    CooldownConditions(t, i, data, add, r, ev, { "expirationTime", "duration", "readyTime", "spellCount" }, charges)
+  end
+  -- The global cooldown: in a fight its duration object draws it (engine_hunks: GetGCDDurationObject), its times stay secret.
+  KIND["Global Cooldown"] = function(t, i, data, add)
+    local c, does = Reads(data, i, "Global Cooldown", { "expirationTime", "duration" })
+    if c then
+      add(Weight(data, does, "combat"), T("in combat the game keeps the time of the global cooldown secret from addons, so conditions on it (%s) do not match there."):format(c),
+        T("in combat it cannot check the time of the global cooldown"))
+    end
+  end
+  KIND["Charges Changed"] = function(t, i, data, add)
+    if OpenCooldown(t) then return end
+    add("combat", T("in combat the game keeps the number of charges secret from addons, so this trigger does not fire there. Use 'Cooldown Ready Event' for the moment the spell is ready."),
+      T("in combat it cannot check the charges of a cooldown"))
+  end
+  KIND["Action Usable"] = function(t, i, data, add, r)
+    if t.use_ignoreSpellCooldown or OpenCooldown(t) then return end
+    local ev, charges = "Action Usable", HasCharges(t)
+    local f = charges and Tested(t, ev, "charges") and Label(ev, "charges") or nil
+    if Tested(t, ev, "spellCount") then f = (f and f .. ", " or "") .. Label(ev, "spellCount") end
+    if charges == nil then Doubt(r, Filters(t, ev, { "charges" })) end
+    if f then
+      add("combat", T("in combat the game keeps the number of charges secret from addons, so its filter (%s) does not match there. The number itself can be shown (%%s)."):format(f),
+        T("in combat it cannot check the charges of a cooldown"))
+      return
+    end
+    CooldownConditions(t, i, data, add, r, ev, { "readyTime", "spellCount", "stacks" }, charges)
+  end
+
+  -- Your stats are secret in a fight. Those WeakAuras hands on as the game gives them can still be shown; those it has to
+  -- calculate it leaves empty there (EMPTY: GenericTrigger.lua GetCritChance ..., Prototypes.lua 'not statsAreSecret and').
+  local EMPTY = { "criticalpercent", "hitpercent", "hastepercent", "expertisebonus", "attackpower", "spellpower", "movespeedpercent", "runspeedpercent", "defense" }
+  KIND["Character Stats"] = function(t, i, data, add)
+    local ev, names = "Character Stats", {}
+    for _, a in ipairs((Proto(ev) or {}).args or {}) do
+      if a.name and a.type == "number" then names[#names + 1] = a.name end
+    end
+    local f = Filters(t, ev, names)
+    if f then
+      add("combat", T("in combat the game keeps your stats secret from addons, so its filter (%s) does not match there. Some of them can still be shown."):format(f),
+        T("in combat it cannot check your stats"))
+      return
+    end
+    local c, does = Reads(data, i, ev, names)
+    if c then
+      add(Weight(data, does, "combat"), T("in combat the game keeps your stats secret from addons, so conditions on them (%s) do not match there."):format(c), T("in combat it cannot check your stats"))
+    end
+    local texts, gone = { type(data.displayText) == "string" and data.displayText or "" }, {}
+    for _, sub in ipairs(type(data.subRegions) == "table" and data.subRegions or {}) do
+      if type(sub) == "table" and type(sub.text_text) == "string" and sub.text_visible ~= false then texts[#texts + 1] = sub.text_text end
+    end
+    local all = table.concat(texts, "\n")
+    for _, n in ipairs(EMPTY) do
+      if all:find("%%{?[%d%.]*" .. n) then gone[#gone + 1] = Label(ev, n) end
+    end
+    if #gone > 0 then
+      add("part", T("in combat the game keeps your stats secret from addons, and WeakAuras cannot calculate %s from them there: a text with it stays empty."):format(table.concat(gone, ", ")),
+        T("in combat some of the stats it shows are empty: the game keeps them secret"))
+    end
+  end
+
+  KIND["Totem"] = function(t, i, data, add)
+    local names, ev = {}, "Totem"
+    if t.use_totemName and t.totemName ~= nil and t.totemName ~= "" then names[1] = Label(ev, "totemName") end
+    if t.use_totemNamePattern and t.totemNamePattern ~= nil and t.totemNamePattern ~= "" then names[#names + 1] = Label(ev, "totemNamePattern") end
+    if t.use_totemSpellId and t.totemSpellId then names[#names + 1] = Label(ev, "totemSpellId") end
+    if t.use_icon and t.icon then names[#names + 1] = Label(ev, "icon") end
+    if t.use_remaining and not t.use_inverse then names[#names + 1] = Label(ev, "remaining") end
+    local f = table.concat(names, ", ")
+    local short, how = T("in combat it cannot tell which totem it is; use 'Totem Number'"), T("Use 'Totem Number' instead: each element has its own.")
+    if t.use_totemType and tonumber(t.totemType) then
+      short = T("in combat it cannot check a totem's name, icon or time, only its 'Totem Number'")
+      how = T("Untick it: 'Totem Number' alone works in combat too, for any totem of that element.")
+    end
+    if #names > 0 and t.use_inverse then
+      add("part", T("in combat the game keeps a totem's name, icon and time secret from addons, so its filter (%s) cannot be checked there: with 'Inverse' the trigger is then active only while it finds no totem at all."):format(f) .. " " .. how, short)
+    elseif #names > 0 then
+      add("combat", T("in combat the game keeps a totem's name, icon and time secret from addons, so its filter (%s) does not match there."):format(f) .. " " .. how, short)
+    else
+      local c, does = Reads(data, i, ev, { "totemName", "icon", "expirationTime", "duration" })
+      if c then
+        add(Weight(data, does, "combat"), T("in combat the game keeps a totem's name, icon and time secret from addons, so conditions on them (%s) do not match there."):format(c),
+          T("in combat conditions on a totem's name, icon and time do not match: the game keeps them secret"))
+      end
+    end
+  end
+
+  -- messages the game keeps open everywhere
+  local CHAT_OPEN = { CHAT_MSG_LOOT = true, CHAT_MSG_BG_SYSTEM_ALLIANCE = true, CHAT_MSG_BG_SYSTEM_HORDE = true, CHAT_MSG_BG_SYSTEM_NEUTRAL = true }
+  KIND["Chat Message"] = function(t, i, data, add)
+    if t.use_messageType and CHAT_OPEN[t.messageType or ""] then return end
+    local ev, names = "Chat Message", { "message", "sourceName", "destName" }
+    local f = Filters(t, ev, names)
+    local c = not f and Reads(data, i, ev, names)
+    if f or c then
+      add("part", (f and T("in dungeons, raids and PvP matches the game can keep chat secret from addons; its filter (%s) then does not match.")
+        or T("in dungeons, raids and PvP matches the game can keep chat secret from addons; conditions on it (%s) then do not match.")):format(f or c),
+        T("in dungeons, raids and PvP matches the game can keep chat secret; what it checks of it then does not match"))
+    end
+  end
+
+  -- Nothing ticked: WeakAuras' test is 'true'. An import whose kind of trigger is not here ends so, too: WeakAuras makes a
+  -- Conditions trigger of it (GenericTrigger.Add) and its options stay without a place. foreverLostKind (ForeverImport.lua)
+  -- is the kind it had.
+  KIND["Conditions"] = function(t, i, data, add, r, lost, was)
+    for _, a in ipairs((Proto("Conditions") or {}).args or {}) do
+      if a.name and a.enable ~= false and t["use_" .. a.name] ~= nil then
+        if t.use_incombat ~= false and not t.use_resting then Away(t, data, add) end        -- else never active in a fight
+        return
+      end
+    end
+    lost = Bare(lost or type(t.foreverLostKind) == "string" and t.foreverLostKind or "")
+    if lost ~= "" then
+      -- one with 'Show: Always' that compared nothing was to be there all the time anyway: only what it showed is gone
+      was = was or t
+      local level = was.genericShowOn == "showAlways" and "part" or "always"
+      for k in pairs(was) do
+        local n = type(k) == "string" and k:match("^(.+)_operator$")
+        if n and was["use_" .. n] and was[n] ~= nil then level = "always" end
+      end
+      add(level, (lost:find("^[AEIOUaeiou]") and T("this was an '%s' trigger, which EverAuras does not have, so it is always active now. Tick what it should check, or delete the trigger.")
+          or T("this was a '%s' trigger, which EverAuras does not have, so it is always active now. Tick what it should check, or delete the trigger.")):format(lost),
+        T("trigger <#> is of a kind EverAuras does not have (%s)"):format(lost:sub(1, 40)), T("triggers <#> are of a kind EverAuras does not have (%s)"):format(lost:sub(1, 40)))
+      return
+    end
+    -- One that was lost before its kind was kept: a Range Check leaves its distance behind. Without such a trace the trigger
+    -- may well be meant to be active all the time: that is said, but it is no fault.
+    add(t.use_range and t.range ~= nil and "always" or "works", T("nothing is ticked in it, so it is always active. An imported trigger that EverAuras does not have, such as Range Check, ends up like this. Tick what it should check, or delete the trigger."),
+      T("nothing is ticked in trigger <#> (Conditions), so it is always active"), T("nothing is ticked in triggers <#> (Conditions), so they are always active"))
+  end
+
+  -- The text for the Display tab is Engine.CrowdControlNote's; here only its level and its reason for the list.
+  KIND["Crowd Controlled"] = function(t, i, data, add)
+    if t.use_controlType then
+      add(t.use_inverse and "part" or "never", nil, T("'Specific Type' of its Crowd Controlled trigger cannot be checked; untick it"))
+    elseif Reads(data, i, "Crowd Controlled", { "locType", "interruptSchool", "lockoutSchool", "spellName", "spellId", "name", "expirationTime", "duration" }) then
+      add("part", nil, T("conditions on the kind, spell or time of a crowd control do not match: the game keeps them secret"))
+    end
+  end
+
+  -- What custom code names once its comments and strings are cut away. It is read, never run, so it can tell what the code
+  -- asks the game for, not whether it only shows it (which is allowed) or compares it and stops.
+  local CODE = { "custom", "customDuration", "customName", "customIcon", "customTexture", "customStacks", "customVariables", "customOverlay1", "customOverlay2",
+                 "customOverlay3", "customOverlay4", "customOverlay5", "customOverlay6", "customOverlay7" }
+  local GUARDS = { "issecretvalue", "issecrettable", "hasanysecretvalues", "canaccessvalue", "canaccesstable", "canaccesssecrets", "scrubsecretvalues", "C_Secrets" }
+  local AURAS = { "UnitAura", "UnitBuff", "UnitDebuff", "WA_GetUnitAura", "WA_GetUnitBuff", "WA_GetUnitDebuff", "ForEachAura", "FindAura", "FindAuraByName",
+                  "GetPlayerAuraBySpellID", "GetUnitAuraBySpellID", "GetAuraDataByIndex", "GetAuraDataBySlot", "GetAuraDataBySpellName", "GetAuraDataByAuraInstanceID",
+                  "GetBuffDataByIndex", "GetDebuffDataByIndex", "GetAuraSlots", "GetUnitAuras", "GetUnitAuraInstanceIDs" }
+  local COOLDOWNS = { "GetSpellCooldown", "GetSpellCharges", "GetSpellCount", "GetSpellCastCount", "GetActionCooldown", "GetActionCharges",
+                      "GetSpellBookItemCooldown", "GetSpellBookItemCharges" }
+  local STATS = { "UnitStat", "UnitAttackPower", "UnitRangedAttackPower", "UnitAttackSpeed", "UnitDamage", "UnitRangedDamage", "UnitArmor",
+                  "UnitDefenseSkill", "UnitSpellHaste", "GetMeleeHaste", "GetRangedHaste", "GetHaste", "GetCritChance", "GetRangedCritChance",
+                  "GetSpellCritChance", "GetHitModifier", "GetRangedHitModifier", "GetSpellHitModifier", "GetExpertise", "GetDodgeChance",
+                  "GetParryChance", "GetBlockChance", "GetSpellBonusDamage", "GetSpellBonusHealing", "GetManaRegen", "GetPowerRegen",
+                  "GetCombatRating", "GetCombatRatingBonus" }
+  local function Words(code)
+    code = code:gsub("%-%-%[(=*)%[.-%]%1%]", " "):gsub("%-%-[^\n]*", " "):gsub("%[(=*)%[.-%]%1%]", " ")
+    code = code:gsub("\\.", ""):gsub('"[^"\n]*"', " "):gsub("'[^'\n]*'", " ")
+    local out = {}
+    for w in code:gmatch("[%a_][%w_]*") do out[w] = true end
+    return out, code
+  end
+  local function Any(words, list)
+    for _, w in ipairs(list) do if words[w] then return true end end
+    return false
+  end
+  local function CustomNotes(tr, t, data, add, r)
+    local calm = Engine.OnlyOutOfCombat(data)
+    local parts = {}
+    for _, k in ipairs(CODE) do if type(t[k]) == "string" then parts[#parts + 1] = t[k] end end
+    if type(tr.untrigger) == "table" and type(tr.untrigger.custom) == "string" then parts[#parts + 1] = tr.untrigger.custom end
+    local raw = table.concat(parts, "\n")
+    -- its events (GenericTrigger.Add): nothing registers the combat log's any more. A status or state trigger is also asked as
+    -- it loads, one of the Event kind only by its events.
+    if not (t.check == "update" and (t.custom_type == "status" or t.custom_type == "stateupdate")) then
+      local log, others
+      for ev in tostring(t.events or ""):gmatch("[^,%s]+") do
+        local head = (ev:match("^[^:]+") or ""):upper()
+        if head == "CLEU" or head:find("^COMBAT_LOG_EVENT") then log = log or ev else others = true end
+      end
+      if log then
+        add(not others and t.custom_type == "event" and "never" or "part",
+          T("it waits for the combat log (%s), which the game no longer lets addons read, so that event never comes. For your own casts, UNIT_SPELLCAST_SUCCEEDED:player still does."):format(Bare(log):sub(1, 60)),
+          T("its custom trigger waits for the combat log, which addons can no longer read"))
+      end
+    end
+    local words, code = Words(raw)
+    if Any(words, GUARDS) then r.checksSecrets = true return end
+    if Any(words, AURAS) and not calm then
+      -- code that asks whether you are in combat may well leave them alone there
+      add("part", Any(words, { "UnitAffectingCombat", "InCombatLockdown" })
+        and T("its code looks for buffs or debuffs, which the game hides from addons in combat: if it looks there, it finds none, or stops with an error. Use an Aura trigger, which the game draws.")
+        or T("its code looks for buffs or debuffs, which the game hides from addons in combat: there it finds none, or stops with an error. Use an Aura trigger, which the game draws."),
+        T("its custom code looks for buffs or debuffs, which the game hides from addons in combat"))
+    end
+    local ask = C_Secrets and C_Secrets.GetPowerTypeSecrecy
+    local always, combat = {}, {}
+    if Any(words, { "UnitHealth", "UnitHealthPercent", "UnitHealthMissing", "UnitPercentHealthFromGUID" }) then always[#always + 1] = T("health") end
+    if Any(words, { "UnitGetTotalAbsorbs", "UnitGetTotalHealAbsorbs" }) then always[#always + 1] = T("absorbs") end
+    -- resources: which one the code asks for stands in its second argument, when it is written out
+    local combo, main = words.GetComboPoints, words.UnitPowerPercent or words.UnitPowerMissing
+    for args in code:gmatch("UnitPower%s*(%b())") do
+      local second = args:match("^%([^,]*,%s*([^,%)]+)")
+      if second and (second:find("ComboPoints") or second:match("^%s*4%s*$")) then combo = true else main = true end
+    end
+    if main and NeverHides(ask, 0) ~= true then always[#always + 1] = T("resources such as mana") end
+    if combo and NeverHides(ask, 4) == false then always[#always + 1] = T("combo points") end
+    if Any(words, { "UnitCastingInfo", "UnitChannelInfo", "UnitCastingDuration", "UnitChannelDuration" }) then
+      -- only where the code or its events name another unit than you and your pet
+      for u in (raw .. " " .. tostring(t.events or "")):gmatch("[%a]+%d*") do
+        local base = u:lower():gsub("%d+$", "")
+        if base == "target" or base == "focus" or base == "nameplate" or base == "boss" or base == "party" or base == "raid" or base == "mouseover" then
+          always[#always + 1] = T("the casts of others")
+          break
+        end
+      end
+    end
+    if Any(words, { "GetActiveLossOfControlData", "GetActiveLossOfControlDataByUnit" }) then always[#always + 1] = T("crowd control") end
+    if not calm and Any(words, COOLDOWNS) then combat[#combat + 1] = T("spell cooldowns") end
+    if not calm and Any(words, { "GetTotemInfo", "GetTotemTimeLeft" }) then combat[#combat + 1] = T("totems") end
+    if not calm and Any(words, STATS) then combat[#combat + 1] = T("your stats") end
+    if not calm and words.GetUnitSpeed then combat[#combat + 1] = T("movement speed") end
+    if #always + #combat > 0 then
+      local what = table.concat(always, ", ")
+      if #combat > 0 then what = what .. (#always > 0 and "; " or "") .. T("in combat %s"):format(table.concat(combat, ", ")) end
+      add("part", T("its code reads what the game keeps secret from addons (%s). Code may show such a value, but it stops with an error when it compares it or calculates with it."):format(what),
+        T("its custom code reads what the game keeps secret (%s)"):format(what))
+    end
+  end
+
+  -- A trigger that is meant to be active all the time: a cooldown with 'Show: Always' and no filter, 'Always active trigger', or an
+  -- Aura trigger with 'Show On: Always'.
+  local STEADY = { ["Cooldown Progress (Spell)"] = true, ["Cooldown Progress (Item)"] = true, ["Cooldown Progress (Equipment Slot)"] = true }
+  local function Steady(t)
+    if type(t) ~= "table" then return false end
+    if t.type == "aura2" then return t.matchesShowOn == "showAlways" and not Engine.IsGroupTrigger(t) end
+    if STEADY[t.event or ""] then
+      return t.genericShowOn == "showAlways" and not Filters(t, t.event, { "remaining", "charges", "spellCount", "trackcharge" })
+    end
+    if t.type ~= "unit" or t.event ~= "Conditions" or not t.use_alwaystrue then return false end
+    for _, a in ipairs((Proto("Conditions") or {}).args or {}) do
+      if a.name and a.name ~= "alwaystrue" and Tested(t, "Conditions", a.name) then return false end
+    end
+    return true
+  end
+
+  -- Looks at every trigger of a display that is not an Aura trigger; nil when there is none.
+  --   r.notes   { { level =, trigs = { 1, 2 }, name = "Power", text = the sentence, short = the same for the list }, ... }, worst
+  --             first; the same sentence of several triggers of one kind stands once. text is nil where another note of the
+  --             Display tab says it (Engine.CrowdControlNote).
+  --   r.level   trigger number -> its level (above)
+  --   r.code    custom triggers in none of which something secret is found; r.checksSecrets: their code looks out for secret
+  --             values itself
+  --   r.addon   a trigger that shows what another addon sends; r.unknown: { the kinds or options nobody can vouch for }
+  function Engine.TriggerNotes(data)
+    local trs = type(data) == "table" and type(data.triggers) == "table" and data.triggers or {}
+    local r, found = { notes = {}, level = {} }, {}
+    local kinds, calm, steady = Engine.TRIGGER_KINDS, Engine.OnlyOutOfCombat(data), false
+    -- 'Any Triggers' with one that is meant to be active all the time: the display is to be there anyway, so one that is active when
+    -- it should not be costs it only what is read from that trigger
+    for _, tr in ipairs(trs.disjunctive == "any" and #trs > 1 and trs or {}) do
+      steady = steady or type(tr) == "table" and Steady(tr.trigger) or false
+    end
+    for i, tr in ipairs(trs) do
+      local t = type(tr) == "table" and tr.trigger
+      if type(t) == "table" and t.type ~= "aura2" then
+        local event, kind, name, level = t.event, t.type, nil, "works"
+        local state = {}
+        -- short, shorts: the same for the list, for one trigger and for several ('<#>' stands for their numbers)
+        local function add(l, text, short, shorts)
+          if l == "always" and steady then l = "part" elseif l == "shown" then l = "always" end      -- (shown: Weight)
+          if RANK[l] < RANK[level] then level = l end
+          found[#found + 1] = { level = l, trigs = { i }, name = name, text = text, short = short, shorts = shorts, at = #found }
+        end
+        local types = Private.category_event_prototype
+        local proto = Proto(event)
+        name = proto and Bare(proto.name or event) or Bare(event or kind or "?")
+        if kind == "custom" then
+          name, level = T("Custom"), "code"
+          CustomNotes(tr, t, data, add, state)
+          if state.checksSecrets then r.checksSecrets = true end
+        elseif kind == "combatlog" then
+          name = T("Combat Log")
+          add("never", T("it is never active: the game no longer lets addons read the combat log. Use 'Spell Cast Succeeded' (Caster Unit 'Player') for your own casts, 'Spell Usable' for abilities such as Overpower or Revenge, and an Aura trigger for buffs and debuffs."),
+            T("its Combat Log trigger is never active: addons can no longer read the combat log"))
+        elseif kind == "aura" then
+          name = T("old Aura trigger")
+          add("never", T("it is never active: WeakAuras dropped this kind of trigger long ago. Set its Type to 'Aura' and pick the spell again."),
+            T("trigger <#> is an old Aura trigger; set its Type to 'Aura'"), T("triggers <#> are old Aura triggers; set their Type to 'Aura'"))
+        elseif type(types) == "table" and next(types) and not types[kind or ""] and not (Private.triggerTypes or {})[kind or ""] then
+          add("never", T("it is never active: EverAuras has no such trigger. Pick another Type on the Trigger tab."),
+            T("trigger <#> is of a kind EverAuras does not have (%s)"):format(name:sub(1, 40)), T("triggers <#> are of a kind EverAuras does not have (%s)"):format(name:sub(1, 40)))
+        elseif KIND[event or ""] then
+          if not (calm and FIGHT[event]) then KIND[event](t, i, data, add, state) end
+        elseif type(types) == "table" and type(types.addons) == "table" and types.addons[event or ""] then
+          r.addon, level = true, "unknown"
+        elseif not proto and Proto("Conditions") and type(event) == "string" then
+          -- WeakAuras makes an empty Conditions trigger of it as it adds the display (GenericTrigger.Add)
+          name = T("Conditions")
+          KIND["Conditions"]({}, i, data, add, state, event, t)
+        elseif not kinds.PLAIN[event or ""] then
+          state.doubt = name
+        elseif Tested(t, event, "showgcd") and not calm then
+          -- an item's own cooldown is readable, the global one over it is not (a spell's comes with its duration object)
+          add("part", T("in combat the game keeps the time of the global cooldown secret from addons, so %s shows nothing there."):format(Label(event, "showgcd")),
+            T("in combat it cannot show the global cooldown of an item"))
+        end
+        if state.doubt and level == "works" then
+          level = "unknown"
+          r.unknown = r.unknown or {}
+          local there = false
+          for _, n in ipairs(r.unknown) do there = there or n == state.doubt end
+          if not there then r.unknown[#r.unknown + 1] = state.doubt end
+        end
+        if kind == "custom" then r.code = r.code ~= false and level == "code" end
+        r.level[i] = level
+      end
+    end
+    if next(r.level) == nil then return nil end
+    -- one note for the same sentence of several triggers of a kind
+    local by = {}
+    for _, n in ipairs(found) do
+      local key = n.level .. "\n" .. n.name .. "\n" .. (n.text or n.short)
+      local first = by[key]
+      if first then
+        if first.trigs[#first.trigs] ~= n.trigs[1] then first.trigs[#first.trigs + 1] = n.trigs[1] end
+      else
+        by[key] = n
+        r.notes[#r.notes + 1] = n
+      end
+    end
+    table.sort(r.notes, function(a, b)
+      if RANK[a.level] ~= RANK[b.level] then return RANK[a.level] < RANK[b.level] end
+      return a.at < b.at
+    end)
+    for _, n in ipairs(r.notes) do
+      n.short = ((#n.trigs > 1 and n.shorts or n.short):gsub("<#>", (table.concat(n.trigs, ", "))))
+      n.at, n.shorts = nil, nil
+    end
+    return r
+  end
+
+  -- A note as a paragraph of the Display tab; nil for one whose sentence another note says.
+  function Engine.TriggerNoteText(note)
+    if type(note) ~= "table" or not note.text then return nil end
+    return (#note.trigs == 1 and T("|cffff9933Trigger %s (%s):|r %s") or T("|cffff9933Triggers %s (%s):|r %s"))
+      :format(table.concat(note.trigs, ", "), note.name, note.text)
+  end
+
+  -- A custom activation that only combines the triggers' own answers: WeakAuras runs it on plain yes and no.
+  local LOGIC = { ["function"] = true, ["return"] = true, ["end"] = true, ["and"] = true, ["or"] = true, ["not"] = true, ["true"] = true, ["false"] = true,
+                  ["if"] = true, ["then"] = true, ["else"] = true, ["elseif"] = true, ["nil"] = true }
+  local function OnlyLogic(code)
+    if type(code) ~= "string" then return false end
+    local words = Words(code)
+    local param = code:match("^%s*function%s*%(%s*([%a_][%w_]*)")
+    if not words["function"] or not param then return false end
+    for w in pairs(words) do
+      if not LOGIC[w] and w ~= param then return false end
+    end
+    return true
+  end
+
+  -- What the triggers' levels mean for the display, by 'Required for Activation'. Aura triggers beside them are not in r.
+  function Engine.TriggerOutcome(data, r)
+    if type(r) ~= "table" or type(r.level) ~= "table" then return nil end
+    local trs = type(data) == "table" and type(data.triggers) == "table" and data.triggers or {}
+    local n, count, worst = 0, {}, "works"
+    for _, level in pairs(r.level) do
+      n, count[level] = n + 1, (count[level] or 0) + 1
+      if RANK[level] < RANK[worst] then worst = level end
+    end
+    local never, combat, always, part = count.never or 0, count.combat or 0, count.always or 0, count.part or 0
+    local how = trs.disjunctive or "all"
+    if how == "custom" then
+      if never + combat + always + part > 0 then return "part" end
+      if worst == "works" and not OnlyLogic(trs.customTriggerLogic) then return "code" end
+      return worst
+    elseif how == "any" then
+      if never == n then return "never" end
+      if never + combat == n then return "combat" end
+      if always > 0 then return "always" end
+      return never + combat + part > 0 and "part" or worst
+    end
+    return worst
+  end
+
+  -- A display without an Aura trigger, what stands around the notes of Engine.TriggerNotes: the first paragraph, and the last
+  -- one (nil when there is none). outcome: Engine.TriggerOutcome's, or worse by what only the caller knows.
+  local FAILS = {
+    never = "|cffff4444This display does not show.|r",
+    combat = "|cffff4444This display does not show in combat.|r",
+    always = "|cffff4444This display also shows when it should not.|r",
+  }
+  function Engine.NoAuraText(data, r, outcome)
+    r = r or Engine.TriggerNotes(data)
+    outcome = outcome or Engine.TriggerOutcome(data, r)
+    if FAILS[outcome or ""] then return T(FAILS[outcome]), T("It has no Aura trigger, so the engine has nothing to take over.") end
+    local parts = { T("|cff33ff99Nothing to delegate:|r this display has no Aura trigger; the engine only takes over aura displays.") }
+    -- the note on Crowd Controlled (Engine.CrowdControlNote) says itself what such a trigger does
+    if outcome == "works" and Engine.CrowdControlNote(data) then return parts[1] end
+    if outcome == "works" then
+      parts[2] = #data.triggers == 1 and T("Its trigger works in combat too.") or T("Its triggers work in combat too.")
+      return table.concat(parts, " ")
+    end
+    r = r or {}
+    if r.code or outcome == "code" then
+      parts[#parts + 1] = r.checksSecrets and T("Its custom code checks for secret values itself; what it shows in combat is up to that code.")
+        or T("Its custom code decides what works in combat. EverAuras finds nothing in it that the game is known to keep secret (health, resources, buffs and debuffs, the casts of others, cooldowns, totems).")
+    end
+    if r.addon then parts[#parts + 1] = T("It shows what another addon sends, so that addon decides what works in combat.") end
+    if r.unknown then
+      parts[#parts + 1] = T("EverAuras cannot tell whether %s works in combat: look at the display in a fight."):format(table.concat(r.unknown, T(" or ")))
+    end
+    return table.concat(parts, " ")
+  end
+end
+
 -- The texts WeakAuras' Fetch options add (BuffTrigger2.lua GetAdditionalProperties 3390-3419, named as in the options,
 -- M33kAurasOptions BuffTrigger2.lua 762-872), each where WeakAuras applies it (BuffTrigger.Add 3232-3234 and 3251, where
 -- Party and Raid count as "group"). Two of them WeakAuras fills itself (lost = true): the affected names

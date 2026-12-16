@@ -95,7 +95,7 @@ C.FEATURES = {
       "f:C_Spell.IsSpellInRange", "f:C_Spell.GetSpellIDForSpellIdentifier", "f:C_Spell.SpellHasRange",
       "f:C_SpellBook.IsSpellKnown", "f:C_Timer.NewTicker", "f:C_CurveUtil.EvaluateColorValueFromBoolean" } },
   { name = "Power gates and resources", items = {
-      "f:UnitPowerPercent", "f:C_CurveUtil.CreateCurve", "v:Enum.LuaCurveType.Linear",
+      "f:UnitPowerPercent", "f:C_CurveUtil.CreateCurve", "v:Enum.LuaCurveType.Linear", "f:C_Secrets.GetPowerTypeSecrecy",
       "e:UNIT_POWER_FREQUENT", "e:UNIT_MAXPOWER", "e:UNIT_DISPLAYPOWER" } },
   { name = "Spells, ranks and names", items = {
       "f:C_SpellBook.GetNumSpellBookSkillLines", "f:C_SpellBook.GetSpellBookSkillLineInfo",
@@ -114,7 +114,7 @@ C.FEATURES = {
       "e:PLAYER_ALIVE", "e:PLAYER_UNGHOST", "e:PARTY_MEMBER_ENABLE", "e:PARTY_MEMBER_DISABLE", "e:UNIT_PHASE" } },
   { name = "Cooldowns and bars in combat (WeakAuras' own)", items = {
       "f:C_Spell.GetSpellCooldownDuration", "r:has.SetCooldownFromDurationObject", "r:has.SetTimerDuration",
-      "f:C_CurveUtil.EvaluateColorValueFromBoolean" } },
+      "f:C_CurveUtil.EvaluateColorValueFromBoolean", "f:C_Spell.GetSpellCharges", "f:C_Secrets.GetSpellCooldownSecrecy" } },
   -- WeakAuras' Crowd Controlled trigger as EverAuras patches it (engine_hunks.PROTOTYPES_HUNKS): the loss-of-control
   -- entries are counted, secret ones handed on as they are, and the time left comes as the game's duration object
   { name = "Crowd Controlled in combat (WeakAuras' own)", items = {
