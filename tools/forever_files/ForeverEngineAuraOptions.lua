@@ -330,6 +330,88 @@ table.insert(OptionsPrivate.registerRegions, function()
     end
   end
 
+  -- The same text (Engine.Explain) for a group, or for several displays selected: WeakAuras strings the names of one option together where
+  -- the displays differ, and the status text is such a name, so in a big pack dozens of them would stand there without a word on whose they
+  -- are. Where they differ one sentence says what to do instead. WeakAuras keeps the names until something changes (commonOptionsCache).
+  local function OneStatus(options, data, ending, shows)
+    if not (type(data) == "table" and data.controlledChildren and type(options) == "table" and type(options.args) == "table") then return options end
+    local function Read(of)
+      local same
+      for child in Private.TraverseLeafs(data) do
+        if shows(child, of) then
+          local text = Engine.Explain(child)
+          if same and text ~= same then
+            return T("These displays differ: pick one of them to read what the game draws of it and what works in combat. The yellow triangles in the list mark the ones that are blind in combat; /ea blind lists them.")
+          end
+          same = text
+        end
+      end
+      return same or ""
+    end
+    for key, option in pairs(options.args) do
+      local of = type(key) == "string" and key:sub(-#ending) == ending and key:sub(1, -#ending - 1)
+      if of and type(option) == "table" then
+        option.name = function(info)
+          local cache = type(info) == "table" and OptionsPrivate.commonOptionsCache
+          local text = cache and cache:GetNameAll(info)
+          if text == nil then
+            text = Read(of)
+            if cache then cache:SetNameAll(info, text) end
+          end
+          return text
+        end
+        option.desc = nil
+      end
+    end
+    return options
+  end
+  -- the Display tab (a status for each type of display, "icon.foreverEngineStatus") and the Aura triggers on the Trigger tab
+  -- ("trigger.2.aura_options.foreverEngineNotice")
+  local origDisplay, origTriggers = OptionsPrivate.GetDisplayOptions, OptionsPrivate.GetTriggerOptions
+  if origDisplay and origTriggers and not OptionsPrivate.foreverStatusWrapped then
+    OptionsPrivate.foreverStatusWrapped = true
+    function OptionsPrivate.GetDisplayOptions(data, ...)
+      return OneStatus(origDisplay(data, ...), data, ".foreverEngineStatus", function(child, of) return child.regionType == of end)
+    end
+    function OptionsPrivate.GetTriggerOptions(data, ...)
+      return OneStatus(origTriggers(data, ...), data, ".aura_options.foreverEngineNotice", function(child, of)
+        local tr = type(child.triggers) == "table" and child.triggers[tonumber(of:match("^trigger%.(%d+)$"))]
+        return type(tr) == "table" and type(tr.trigger) == "table" and tr.trigger.type == "aura2"
+      end)
+    end
+  end
+
+  -- The Information tab lists a display's warnings, our mark among them. WeakAuras reads them once, as it builds the tab, and keeps the
+  -- tab until the display is changed: a warning that comes later would not be there, although a click on its icon in the list leads here.
+  -- So both lines ask for them each time they are drawn. (Right above 'Compatibility Options', where WeakAuras has them.)
+  local origInformation = OptionsPrivate.GetInformationOptions
+  if origInformation and not OptionsPrivate.foreverInformationWrapped then
+    OptionsPrivate.foreverInformationWrapped = true
+    function OptionsPrivate.GetInformationOptions(data, ...)
+      local info = origInformation(data, ...)
+      local args = type(info) == "table" and info.args
+      local below = type(args) == "table" and type(args.compabilityTitle) == "table" and args.compabilityTitle.order
+      if not below or data.controlledChildren or not data.uid then return info end
+      local asked, title, text
+      local function Warnings()
+        local now = GetTime()
+        if asked ~= now then                                   -- (asked for several times as the tab is drawn)
+          asked = now
+          -- a display the list has not come to yet, as after a click in chat that opened the options
+          if Engine.redraw and Engine.LookForList then Engine.LookForList(data) end
+          local _
+          _, title, text = Private.AuraWarnings.FormatWarnings(data.uid)
+        end
+        return title, text
+      end
+      local function none() local a, b = Warnings(); return not (a and b) end
+      args.warningTitle = { type = "header", order = below - 0.2, width = WA.doubleWidth, hidden = none, name = function() return (Warnings()) or "" end }
+      args.warnings = { type = "description", order = below - 0.1, width = WA.doubleWidth, fontSize = "medium", hidden = none,
+                        name = function() return select(2, Warnings()) or "" end }
+      return info
+    end
+  end
+
   -- The marks in the list: which displays are blind in combat (the yellow triangle). The engine marks the displays it works on by itself,
   -- but one on standby since the login has no frame yet, and one without an Aura trigger or an Empty Base Region is not the engine's at
   -- all. So while the options are open, every display this character can use is looked at (Engine.LookForList): all of them once as the

@@ -70,20 +70,20 @@ end
 -- the part of the list each level of the engine's answer goes to, when the display is not blind; "works" goes to none
 local PART_OF = { part = "part", wait = "wait", code = "code", unknown = "unknown" }
 
--- the part of the list a display goes to (nil: none), and its short reasons
+-- the part of the list a display goes to (nil: none), and its short reasons. off: why the engine draws nothing at all now; the displays
+-- that are blind because of that ("off") share the reason in the first line, and only the others are named
 local function Judge(E, off, data)
-  if off then return not E.HasNoAuraTrigger(data) and "blind" or nil, { off } end
   local v = E.Verdict(data)
   if type(v) ~= "table" then return nil end
   if v.failed then error(v.failed, 0) end            -- the engine caught an error of its own
-  return v.blind and "blind" or PART_OF[v.level], type(v.short) == "table" and v.short or {}
+  if v.blind then return off and not E.HasNoAuraTrigger(data) and "off" or "blind", type(v.short) == "table" and v.short or {} end
+  return PART_OF[v.level], type(v.short) == "table" and v.short or {}
 end
 
--- where a display's whole answer stands: on the Display tab; an Empty Base Region shows it at its Aura triggers only
+-- the tab of the options where a display's whole answer stands ("" where that cannot be told)
 local function Where(E, data)
-  if data.regionType ~= "empty" then return "region" end
-  local ok, noAura = pcall(E.HasNoAuraTrigger, data)
-  return ok and not noAura and "trigger" or ""
+  local ok, tab = pcall(E.AnswerTab, data)
+  return ok and tab or ""
 end
 
 local function Look(E, r, o, data)
@@ -99,10 +99,11 @@ local function Look(E, r, o, data)
   if not ok then how, why = "failed", { T("EverAuras could not look at it (%s)"):format(Plain(how, 200)) } end
   if not here then
     r.rest = r.rest + 1
-    if how == "blind" then r.restBlind = r.restBlind + 1 end
+    if how == "blind" or how == "off" then r.restBlind = r.restBlind + 1 end
     return
   end
   r.here = r.here + 1
+  if how == "off" then r.blind, r.offs = r.blind + 1, r.offs + 1; return end
   if not how then return end
   r[how] = r[how] + 1
   local row = { data = data, how = how, group = group and Plain(group.id, 80) or "", where = Where(E, data),
@@ -120,7 +121,7 @@ function B.Collect(o, done)
   if not E then return done(nil) end
   local okOff, off = pcall(E.AllBlind)
   local r = { off = okOff and off or nil, found = false, here = 0, rest = 0, restBlind = 0,
-              blind = 0, failed = 0, part = 0, wait = 0, code = 0, unknown = 0, rows = {} }
+              blind = 0, offs = 0, failed = 0, part = 0, wait = 0, code = 0, unknown = 0, rows = {} }
   local list, i = {}, 0
   local sv = _G[AddonName .. "Saved"]
   for _, data in pairs(sv and sv.displays or {}) do
@@ -158,6 +159,7 @@ end
 local MORE = {
   region = { T(" (and %d more, on its Display tab)"), T(" (and %d more, on their Display tabs)") },
   trigger = { T(" (and %d more, on its Trigger tab)"), T(" (and %d more, on their Trigger tabs)") },
+  information = { T(" (and %d more, on its Information tab)"), T(" (and %d more, on their Information tabs)") },
   [""] = { T(" (and %d more)"), T(" (and %d more)") },
 }
 
@@ -202,13 +204,14 @@ local function Show(r, o)
       return Say(T("every display with '%s' in its own or its group's name is on Load: Never."):format(o.filter))
     end
     Say(o.all and T("you have no display that can load.") or T("you have no display loaded or on standby."))
-  elseif r.off then
-    return Say(T("blind in combat: every display with an Aura trigger (%d of %d), because %s."):format(r.blind, r.here, r.off))
   else
     local head = T("blind in combat: %s of %s"):format(Some(r.blind), Scope(r, o))
+    if r.offs > 0 then
+      head = head .. (r.offs == r.blind and T(", because %s"):format(r.off) or T(", %d of them because %s"):format(r.offs, r.off))
+    end
     if r.part > 0 then head = head .. T("; in part: %d"):format(r.part) end
     if r.wait > 0 then head = head .. T("; for now: %d"):format(r.wait) end
-    if B.links and r.blind + r.part + r.wait > 0 then
+    if B.links and r.blind - r.offs + r.part + r.wait > 0 then
       Say(head .. ". " .. T("Click a name to open it and read why."))
     else
       Say(head .. ".")
@@ -338,7 +341,9 @@ local function OnLink(link)
   local ok, why = false, "aura-not-found"
   if data then ok, why = WA.OpenOptionsForAura(id) end
   if ok then
-    WA.PickDisplay(id, data.regionType == "empty" and "trigger" or "region")
+    local E = Engine()
+    local tab = E and Where(E, data) or ""
+    WA.PickDisplay(id, tab ~= "" and tab or "region")
   else
     Say(WHY_NOT[why] or T("the options cannot open right now."))
   end
