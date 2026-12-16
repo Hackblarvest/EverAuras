@@ -43,6 +43,8 @@ BUFFTRIGGER2_HUNKS = [
      "    local name, icon = BuffTrigger.GetNameAndIconSimple(M33kAuras.GetData(triggerInfo.id), triggerInfo.triggernum)\n"
      "    if issecretvalue(name) then name = \"\" end\n"
      "    if issecretvalue(icon) then icon = nil end\n"
+     "    -- no spell named (any aura, or by Debuff Type): an empty name, as %n reads the display's own name for none\n"
+     "    if not triggerInfo.auranames and not triggerInfo.auraspellids then name = \"\" end\n"
      "    triggerStates[\"\"] = {\n"
      "      show = true, changed = true, time = time,\n"
      "      engineDelegated = true, active = false,\n"
@@ -92,11 +94,29 @@ BUFFTRIGGER2_HUNKS = [
      "  elseif triggerInfo.groupTrigger and not triggerInfo.engineDelegated then -- Forever: the engine draws delegated ones\n    triggerInfo.maxUnitCount = 0\n"),
     ("  if triggerInfo.groupTrigger then\n    groupScanFuncs[triggerInfo.unit] = groupScanFuncs[triggerInfo.unit] or {}\n",
      "  if triggerInfo.groupTrigger and not triggerInfo.engineDelegated then -- Forever: nothing to recheck\n    groupScanFuncs[triggerInfo.unit] = groupScanFuncs[triggerInfo.unit] or {}\n"),
+    # P6 GROUP_ROSTER_UPDATE: a display on one group member (Unit: Specific Unit, such as party1 or raid3) was asked again as
+    #    somebody came, but not as that member left: it stayed up until some other event. Those that go by whether the unit is
+    #    there (unitExistScanFunc) are marked now, nothing else: a unit that is not there has no auras to scan.
+    ('      if not exists then\n        tinsert(unitsToRemove, unit)\n      else\n        ScanGroupUnit(time, matchDataChanged, "group", unit, nil)\n',
+     '      if not exists then\n'
+     '        tinsert(unitsToRemove, unit)\n'
+     '        -- Forever: a display on this one member is asked again too, as the member may just have left\n'
+     '        if unitExistScanFunc[unit] then\n'
+     '          for id, idData in pairs(unitExistScanFunc[unit]) do\n'
+     '            matchDataChanged[id] = matchDataChanged[id] or {}\n'
+     '            for _, triggerInfo in ipairs(idData) do\n'
+     '              matchDataChanged[id][triggerInfo.triggernum] = true\n'
+     '            end\n'
+     '          end\n'
+     '        end\n'
+     '      else\n'
+     '        ScanGroupUnit(time, matchDataChanged, "group", unit, nil)\n'),
 ]
 
 # Prototypes.lua: the Spell Known helper, the Crowd Controlled trigger, whose loss-of-control data the game keeps
-# secret (upstream has no secret path for it), and Show: On Cooldown for a cooldown cast before the computer
-# booted (issue #4, with the GenericTrigger.lua hunk). Upstream now covers the rest on Forever itself (queued spells
+# secret (upstream has no secret path for it), Show: On Cooldown for a cooldown cast before the computer
+# booted (issue #4, with the GenericTrigger.lua hunk), and answers of the Cooldown, Power and Cast triggers that were
+# wrong while the game keeps a value secret. Upstream now covers the rest on Forever itself (queued spells
 # 034d0c5, Spell Usable in combat bf5f5b3, %p on secret durations 7584179).
 PROTOTYPES_HUNKS = [
     # Spell Known helper: IsSpellKnown moved to C_SpellBook on Forever
@@ -225,7 +245,76 @@ PROTOTYPES_HUNKS = [
     # it for the whole cooldown. Off cooldown the start reads 0; a paused cooldown keeps upstream's test.
     ('        showOnCheck = "(isSecret and isReady ~= true) or (not isSecret and startTime and startTime > 0 and not gcdCooldown)";\n',
      '        -- Forever: a cooldown cast before the computer booted starts below zero (GenericTrigger.lua, issue #4)\n'
-     '        showOnCheck = "(isSecret and isReady ~= true) or (not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)";\n'),
+     '        showOnCheck = "(isSecret and isKnown and isReady ~= true) or (not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)";\n'),
+    # Show: On Cooldown (above) and Show: On Ready leave out a spell you do not know, as its start is nil then. While the cooldown
+    # is secret only the readiness was asked, so in a fight a display for a spell you do not have showed up. isKnown: see (b) below.
+    ('        showOnCheck = "(isSecret and isReady == true) or (not isSecret and startTime and startTime == 0 or gcdCooldown)";\n',
+     '        showOnCheck = "(isSecret and isKnown and isReady == true) or (not isSecret and startTime and startTime == 0 or gcdCooldown)"; -- Forever: isKnown\n'),
+    # Cooldown Progress (Spell) while the cooldown is secret (in a fight). The game keeps its times and its charges secret there
+    # (SecretWhenCooldownsRestricted), but not whether it runs (SpellCooldownInfo.isActive, isEnabled and isOnGCD are NeverSecret,
+    # spellshareddocumentation.lua:25-30), so M33kAuras.IsSpellReady knows whether the spell is ready: true, false, or nil as long
+    # as the game has not said whose cooldown it is. 'Show' goes by that (showOnCheck); these answers did not.
+    # (a) The condition 'On Cooldown' went by the time alone (5083), which is nil then: neither True nor False matched in a
+    # fight, so an icon that greys out on cooldown kept its colour. Not known: neither matches still, so another spell's global
+    # cooldown makes nothing blink. Readable times keep upstream's line. A spell with charges counts as ready there while it has
+    # one left, as for 'Show: On Cooldown'.
+    ('          return state and state.show and (state.paused or (not state.gcdCooldown and state.expirationTime and state.expirationTime > GetTime())) == (needle == 1)\n',
+     '          -- Forever: in a fight the cooldown\'s time is secret, whether the spell is ready is not (Show: On Cooldown goes\n'
+     '          -- by the same). While that is unknown neither answer matches.\n'
+     '          if state and state.show and state.progressType == "durationObject" then\n'
+     '            if state.isReady == nil then return false end\n'
+     '            return (state.isReady == false) == (needle == 1)\n'
+     '          end\n'
+     '          return state and state.show and (state.paused or (not state.gcdCooldown and state.expirationTime and state.expirationTime > GetTime())) == (needle == 1)\n'),
+    # (b) 'Charges' of a spell that has none is 1 while it is ready and 0 while it is not; it went by the duration (4741), nil in
+    # a fight, so it read 0 there all the time. A spell you do not have keeps its 0: WeakAuras asks whether you know it only
+    # where the times are readable (GetSpellCooldown, GenericTrigger.lua:2672-2676), so that is asked here (isKnown, also for
+    # 'Show') ...
+    ("        local isReady = M33kAuras.IsSpellReady(effectiveSpellId)\n",
+     "        local isReady = M33kAuras.IsSpellReady(effectiveSpellId)\n"
+     "        -- Forever: GetSpellCooldown asks whether you know the spell, but not while its cooldown is secret\n"
+     "        local isKnown = not isSecret or ignoreSpellKnown or M33kAuras.IsSpellKnownIncludingPet(effectiveSpellId)\n"),
+    # ... and while readiness is not known there is no number, which no filter and no condition takes for 0 ...
+    ('          charges = (duration == 0 or gcdCooldown) and 1 or 0;\n',
+     '          -- Forever: by whether the spell is ready while its cooldown is secret; no number while that is unknown\n'
+     '          if not isSecret then\n'
+     '            charges = (duration == 0 or gcdCooldown) and 1 or 0;\n'
+     '          elseif isReady ~= nil then\n'
+     '            charges = isReady and isKnown and 1 or 0;\n'
+     '          end\n'),
+    # ... and nothing to compare for 'Show CD of Charge' (4801)
+    ('          if issecretvalue(charges) then return false end\n',
+     '          if issecretvalue(charges) or charges == nil then return false end -- Forever: nil while it is unknown\n'),
+    # Power on Forever takes upstream's branch for the older clients, which hands the maximum to math.max (3882, 3887). The game
+    # keeps everybody's maximum but yours and your pet's secret, also out of combat (SecretWhenUnitPowerMaxRestricted), and that
+    # is a Lua error. The guard is the one upstream's own retail branch has (3849-3862).
+    ("            local total = math.max(1, UnitPowerMax(unit, Enum.PowerType.ComboPoints))\n",
+     "            local total = UnitPowerMax(unit, Enum.PowerType.ComboPoints)\n"
+     "            if not issecretvalue(total) then -- Forever: no math.max on a secret value\n"
+     "              total = math.max(1, total)\n"
+     "            end\n"),
+    ("            local total = math.max(1, UnitPowerMax(unit, powerType))\n",
+     "            local total = UnitPowerMax(unit, powerType)\n"
+     "            if not issecretvalue(total) then -- Forever: secret for everybody but you and your pet\n"
+     "              total = math.max(1, total)\n"
+     "            end\n"),
+    # 'Unit is Unit' (2527). In dungeons and raids it is secret whether two units are the same as soon as one of them is a
+    # compound token such as targettarget or boss1target (SecretWhenUnitComparisonRestricted), and testing a secret answer is a
+    # Lua error. Upstream's own helper says no when the game does not tell. (Without the option extraUnit is "".)
+    ('        init = "UnitIsUnit(unit, extraUnit)",\n',
+     '        init = "extraUnit ~= \'\' and Private.ExecEnv.UnitIsUnit(unit, extraUnit)", -- Forever: secret for units such as targettarget in dungeons and raids\n'),
+    # Cast, 'Interruptible': of a cast the game keeps secret nobody can tell whether it can be interrupted, and the option says
+    # that neither setting matches it then. 'Not Interruptible' tests "(not interruptible)", which holds for an unknown answer
+    # too, so it let every cast of other units through. With Inverse the option is not part of the trigger.
+    ('                        trigger.use_showChargedDuration and "true" or "false"\n'
+     '                      );\n',
+     '                        trigger.use_showChargedDuration and "true" or "false"\n'
+     '                      );\n'
+     '\n'
+     '      -- Forever: a secret cast matches neither Interruptible nor Not Interruptible\n'
+     '      if trigger.use_interruptible ~= nil and not trigger.use_inverse then\n'
+     '        ret = ret .. "if castIsSecret then return false end\\n"\n'
+     '      end\n'),
 ]
 
 # Options addon. Upstream builds the full spell cache on Forever since a236d29; three Cache.lua hunks make
@@ -529,6 +618,34 @@ end
          '      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n'
          '\n'
          '      if (charges == nil) then\n'),
+        # Readiness as a cooldown turns secret (a fight starts). isOnGCD, which tells the global cooldown from the spell's own, is
+        # only to be trusted in SPELL_UPDATE_COOLDOWN (spellshareddocumentation.lua:30), so between two of those the tracker keeps
+        # what it knew as long as isActive, isEnabled and the recovery did not change - but not across the moment the times
+        # turn secret, although it had just read them. Until the next global cooldown every spell that was on cooldown at the
+        # pull was neither ready nor not: 'On Cooldown' matched neither, 'Show: On Cooldown' showed spells that only had the
+        # global cooldown, and 'Cooldown Ready Event' missed the end. Nothing but the secrecy changed there, so it is kept too.
+        ('      elseif not fromCooldownEvent and previous and previous.ready ~= nil and previous.restricted == restricted\n',
+         '      elseif not fromCooldownEvent and previous and previous.ready ~= nil -- Forever: also what was readable a moment ago\n'),
+        # The watcher that tells unit triggers (Unit Characteristics, Health, Power, Cast, Threat) that the target, the focus or a
+        # nameplate is another unit now goes by the GUID, which the game keeps secret for creatures in dungeons and raids
+        # (SecretWhenUnitIdentityRestricted). It gave up there: what was shown of the last target stayed until some event of the
+        # new one came, and a GUID that was secret as the watching began silenced that unit for good. A secret GUID may be any
+        # creature, so it counts as another one: the triggers are asked again, also those that compare with this unit. 'false'
+        # (as for no unit) keeps the unit in the list that PLAYER_ENTERING_WORLD goes through.
+        ('      if  hasanysecretvalues(newGUID, oldGUID) then\n'
+         '        return\n'
+         '      end\n',
+         '      -- Forever: in dungeons and raids the GUID of a creature is secret, so this may always be another one\n'
+         '      if issecretvalue(newGUID) then\n'
+         '        newGUID = false\n'
+         '        eventsToSend["UNIT_CHANGED_" .. unitA] = unitA\n'
+         '        for unitB in pairs(watchUnitChange.trackedUnits) do\n'
+         '          if unitA ~= unitB then\n'
+         '            eventsToSend["UNIT_IS_UNIT_CHANGED_" .. unitB .. "_" .. unitA] = unitB\n'
+         '          end\n'
+         '        end\n'
+         '      end\n'
+         '      if issecretvalue(oldGUID) then oldGUID = nil end\n'),
     ],
     # Icon.lua (issue #4): the cooldown swipe of a time that began before the computer booted. Cooldown:SetCooldown wraps
     # a start below zero by 2^32 ms (GetCooldownTimes() reads 4154336696 ms for a start of -140630.6 s) and stands still
@@ -744,11 +861,13 @@ CHECKS = {
         "if issecretvalue(class) or not triggerInfo.class[class] then",
         "elseif triggerInfo.engineDelegated then",
         "return UpdateDelegatedState(time, triggerInfo, triggerStates)",
+        "    if not triggerInfo.auranames and not triggerInfo.auraspellids then name = \"\" end\n",
         "if unitExists or unitExistScanFunc[unit] then",
         "elseif triggerInfo.groupTrigger and not triggerInfo.engineDelegated then",
         "  if triggerInfo.groupTrigger and not triggerInfo.engineDelegated then -- Forever: nothing to recheck",
         "local function SafeForEachAura(unit, filter, maxCount, func, usePackedAura)\n  if not C_Secrets.ShouldAurasBeSecret() then",
-        "missingCountFuncs[info.matchCountFunc]"],
+        "missingCountFuncs[info.matchCountFunc]",
+        "-- Forever: a display on this one member is asked again too, as the member may just have left\n        if unitExistScanFunc[unit] then"],
     "M33kAuras/Prototypes.lua": ["if Private.ExecEnv.IsSpellKnown(spell, pet) then",
         "return Private.ExecEnv.IsSpellKnown(baseSpell, pet)",
         "local specificUnitCheck = unit == %q or Private.ExecEnv.UnitIsUnit(%q, unit)",
@@ -760,7 +879,17 @@ CHECKS = {
         "if data and hasanysecretvalues(data.locType, data.lockoutSchool, data.spellID, data.startTime, data.duration) then",
         'name = "secretValuesDescription", -- Forever',
         'test = "inverse ~= show and not (inverse and unknown)"',
-        "(not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)"],
+        "(not isSecret and startTime and (startTime > 0 or startTime < 0 and not paused) and not gcdCooldown)",
+        'showOnCheck = "(isSecret and isKnown and isReady ~= true) or ',
+        'showOnCheck = "(isSecret and isKnown and isReady == true) or ',
+        'if state and state.show and state.progressType == "durationObject" then\n            if state.isReady == nil then return false end\n',
+        "local isKnown = not isSecret or ignoreSpellKnown or M33kAuras.IsSpellKnownIncludingPet(effectiveSpellId)",
+        "          elseif isReady ~= nil then\n            charges = isReady and isKnown and 1 or 0;\n",
+        "if issecretvalue(charges) or charges == nil then return false end",
+        "if not issecretvalue(total) then -- Forever: no math.max on a secret value",
+        "if not issecretvalue(total) then -- Forever: secret for everybody but you and your pet",
+        'ret = ret .. "if castIsSecret then return false end\\n"',
+        "init = \"extraUnit ~= '' and Private.ExecEnv.UnitIsUnit(unit, extraUnit)\", -- Forever"],
     "M33kAuras/Init.lua": ["M33kAurasSaved.migrationDisabled = true"],
     "M33kAuras/Animations.lua": ['region.progressType == "static" and (hasanysecretvalues(region.value, region.total) or region.value < 0.01)'],
     "M33kAuras/SubRegionTypes/CircularProgressTexture.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
@@ -794,7 +923,10 @@ CHECKS = {
         "return scrubsecretvalues(_G.GetHaste()) or 0",
         "if maxRank and C_Spell.IsCurrentSpell(maxRank) then",
         'if M33kAuras.IsRetail() or M33kAuras.IsForever() then\n        tenchFrame:RegisterEvent("WEAPON_ENCHANT_CHANGED")',
-        "      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n\n      if (charges == nil) then"],
+        "      startTime, duration, unifiedModRate = startTimeCooldown, durationCooldown, modRate\n\n      if (charges == nil) then",
+        "elseif not fromCooldownEvent and previous and previous.ready ~= nil -- Forever: also what was readable a moment ago",
+        "      if issecretvalue(newGUID) then\n        newGUID = false\n        eventsToSend[\"UNIT_CHANGED_\" .. unitA] = unitA\n",
+        "      if issecretvalue(oldGUID) then oldGUID = nil end\n"],
     "M33kAuras/RegionTypes/RegionPrototype.lua": ["local getAnchors = subRegionOptions and subRegionOptions.getAnchors"],
     "M33kAuras/RegionTypes/Icon.lua": ["local function ForeverSetCooldown(cooldown, expirationTime, duration, modRate)",
         '      ForeverSetCooldown(cooldown, cooldown.expirationTime, cooldown.duration,\n                         cooldown.useCooldownModRate and cooldown.modRate or nil)\n',

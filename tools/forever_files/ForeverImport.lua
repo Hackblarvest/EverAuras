@@ -13,6 +13,8 @@ type of their own. The import brings them onto this addon's data before its vers
 becomes the standard Aura trigger (which the engine runs in combat), its conditions follow, and the data
 version goes back to the last step WeakAuras and M33kAuras share, so this addon's own data steps run.
 
+Trigger kinds this addon does not have (KeepLostKinds), such as WeakAuras' Range Check: their name is kept.
+
 Only aura DATA is touched; nothing is read from or copied out of any other addon.
 
 Brand-free: works in the upstream tree and after the rename step. Loaded after the core files.
@@ -610,6 +612,48 @@ function ForeverImport.AdoptForeign(data, children, quiet)
   return any, report
 end
 
+-- A trigger whose kind this addon does not have, of a type it does have (WeakAuras' Range Check, or a kind for other
+-- versions of the game), is turned into a Conditions trigger by GenericTrigger.Add, and that is saved. Nothing is ticked in
+-- it, so it is always active, and what it was is gone. Its kind's name is kept in the trigger here, for the Display tab
+-- (trigger.foreverLostKind), for as long as it is such an empty trigger: the player's own choice of another kind, or of
+-- something to check, ends it. The kind is changed here at once, as GenericTrigger.Add changes it only for the next time the
+-- aura is added: until then (the next login) the trigger had no function at all and was not active. What is still ticked of
+-- a Conditions trigger it was before (a new aura's 'Always active trigger') was no part of the kind that is lost: it goes.
+local LOST_NAMES = { ["Class/Spec"] = "Class and Specialization" }   -- the others are called as their kind is stored
+local function SomethingTicked(t, proto)
+  for _, arg in pairs(proto.args or {}) do
+    if arg.name and t["use_" .. arg.name] ~= nil then
+      local enabled = arg.enable
+      if type(enabled) == "function" then enabled = enabled(t) end
+      if enabled == nil or enabled then return true end
+    end
+  end
+  return false
+end
+
+function ForeverImport.KeepLostKinds(data)
+  local kinds, types = Private.event_prototypes, Private.category_event_prototype
+  local conditions = type(kinds) == "table" and kinds["Conditions"]
+  if not conditions or type(types) ~= "table" or type(data.triggers) ~= "table" then return end
+  for _, td in ipairs(data.triggers) do
+    local t = type(td) == "table" and td.trigger
+    if type(t) == "table" then
+      if type(t.event) == "string" and types[t.type] and not kinds[t.event] then
+        local name = (LOST_NAMES[t.event] or t.event):gsub("[|%c]", "")
+        t.event = "Conditions"
+        for _, arg in pairs(conditions.args or {}) do
+          if arg.name then t["use_" .. arg.name] = nil end
+        end
+        t.foreverLostKind = name ~= "" and #name <= 60 and name or nil
+      end
+      if t.foreverLostKind ~= nil
+         and (t.event ~= "Conditions" or not types[t.type] or SomethingTicked(t, conditions)) then
+        t.foreverLostKind = nil
+      end
+    end
+  end
+end
+
 -- Every add (import, login load, options changes) goes through EverAuras.PreAdd.
 local origPreAdd = WA.PreAdd
 WA.PreAdd = function(data, ...)
@@ -617,7 +661,8 @@ WA.PreAdd = function(data, ...)
     pcall(ForeverImport.AdoptForeign, data, nil, true)
     pcall(ForeverImport.RemapData, data)
   end
-  return origPreAdd(data, ...)
+  origPreAdd(data, ...)
+  if type(data) == "table" then pcall(ForeverImport.KeepLostKinds, data) end   -- after WeakAuras' own data steps
 end
 
 -- Auras saved by an EverAuras older than its move onto upstream's ruleset loads may still carry the old
