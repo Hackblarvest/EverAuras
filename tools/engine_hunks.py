@@ -639,6 +639,22 @@ CHECKS = {
     "M33kAuras/ForeverCheck.lua": ["Private.ForeverCheck = C"],
     "M33kAurasOptions/ForeverEngineAuraOptions.lua": ["foreverEngineNotice"],
 }
+# The same for On Show and On Hide: what ForeverEngineAura.lua and ForeverEngineAuraOptions.lua wrap relies on the places of
+# these arguments, on a condition giving no 'when', on who looks a function up each time, and on the keys of the icons.
+for _file, _markers in {
+    "M33kAuras/M33kAuras.lua": ["r, g, b, region, customCache, when, formatters)\n",
+        "actions.b, region, {customFunc = customFunc}, when, formatters);",
+        "function Private.HandleGlowAction(actions, region)\n",
+        "    Private.UpdateSoundIcon(data)\n",
+        'UpdateWarning(data.uid, "sound_action", "sound",', 'UpdateWarning(data.uid, "tts_action", "tts",'],
+    "M33kAuras/RegionTypes/RegionPrototype.lua": [
+        "options.b, self, {customFunc = options.message_custom}, nil, options.message_formaters);",
+        "  Private.HandleGlowAction(options, self)\n", '      Private.PerformActions(data, "finish", region);\n'],
+    "M33kAurasOptions/OptionsFrames/OptionsFrame.lua": ["        action = OptionsPrivate.GetActionOptions,\n"],
+    "M33kAurasOptions/ActionOptions.lua": ['name = L["On Show"],\n        order = 0.5\n', 'name = L["On Hide"],\n        order = 20.5\n'],
+    "M33kAurasOptions/ForeverEngineAuraOptions.lua": ["_foreverEngineNote"],
+}.items():
+    CHECKS.setdefault(_file, []).extend(_markers)
 
 
 def rename(s):

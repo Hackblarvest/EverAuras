@@ -8464,6 +8464,309 @@ do
   end
 end
 
+---------------------------------------------------------------------------- On Show and On Hide
+-- WeakAuras runs a display's On Show and On Hide as it shows and hides the display. Where the game draws the display that says
+-- nothing about the aura: the state of its Aura trigger is constant (UpdateDelegatedState in engine_hunks.py), so WeakAuras
+-- shows the display as it loads, as you take a target or as another trigger of it comes true, and hides it the same way. A
+-- chat message, text-to-speech or a glow on another frame would then announce an aura that nobody saw come, so they are not
+-- run there. A sound file the game plays itself (ApplySounds). Custom code runs: it may set the display up as well as announce
+-- something, and it can tell (aura_env.states[n].engineDelegated is true where the game draws the aura of trigger n). Whatever
+-- hides a glow runs too. A condition's message, sound, code or glow is its own: its check became true.
+-- (In a block: the main chunk is at Lua's limit of 200 locals.)
+do
+  local function Action(data, when)                                    -- when: "start" (On Show) or "finish" (On Hide)
+    local a = type(data.actions) == "table" and data.actions[when]
+    return type(a) == "table" and a or {}
+  end
+
+  -- Why a display's On Show and On Hide are WeakAuras' own and all run, nil where the game draws the display:
+  --   "scan"     WeakAuras reads the aura itself (no plan)
+  --   "always"   'Show On: Always': WeakAuras shows and hides it as it would without the engine
+  --   "undrawn"  the game does not draw this one, or not yet: a copy another trigger makes (Engine.Sync leaves those alone), a
+  --              display the game refused to build, or one that could not be set up before the fight
+  --   "copies"   (no region given) its 'Dynamic Information' comes from a trigger that makes copies, so both may happen
+  -- region: the one an action is about to run on. The texts give none: they speak of the display once it is set up.
+  function Engine.OwnActions(data, plan, region)
+    if not plan or Engine.HasNoAuraTrigger(data) then return "scan" end
+    if plan.mode == "always" then return "always" end
+    if region then
+      local att = attachments[region]
+      return not (att and att.active) and "undrawn" or nil
+    end
+    local trs = data.triggers
+    local di = trs[trs.activeTriggerMode or 0] or trs[1]               -- as in Engine.Classify
+    if Engine.MakesCopies(type(di) == "table" and di.trigger or nil) then return "copies" end
+    local entry = Private.regions and Private.regions[data.id]
+    local att = entry and entry.region and attachments[entry.region]
+    return att and att.broken and "undrawn" or nil
+  end
+
+  -- What the game's own sound for On Show or On Hide follows ("the aura is gained"), then true where it plays in your party
+  -- but not in a raid; or nil and the sentence that says why none is played. As ApplySounds and Engine.GroupSounds decide it,
+  -- also before a sound is set.
+  function Engine.SoundMoment(data, plan, when)
+    local routes, g = SoundRoutes(plan), plan.group
+    local function none(moment)
+      return nil, T("Play Sound is not played: the game plays a sound when one aura is gained or lost, not %s."):format(moment)
+    end
+    if not (routes and routes[when]) then
+      if plan.ands then return none(T("when several auras match together")) end
+      if g then return none(g.pattern == "all" and T("when a member joins or leaves") or T("for a group as a whole")) end
+      if plan.parts then return none(T("when the time left reaches your limit")) end
+      if plan.missingPart and plan.stacks then return none(T("when the stacks reach your count")) end
+      return nil, plan.missingPart
+        and T("Play Sound is not played: one of the two Aura triggers always matches, so there is no moment for it.")
+        or T("Play Sound is not played for this display.")
+    end
+    local gained = routes[when] == "Added"
+    if not g then
+      if plan.nameless then
+        return gained and T("a matching aura that EverAuras knows is gained") or T("a matching aura that EverAuras knows is lost")
+      end
+      return gained and T("the aura is gained") or T("the aura is lost")
+    end
+    -- why a set of members (your party's, the raid's) gets none, counting the sound that would be set here
+    local function why(inRaid)
+      local whens, tokens, ids, no = Engine.GroupSounds(data, plan, inRaid)
+      local sounds = #whens + (SoundSource(Action(data, when)) and 0 or 1)
+      return no or (sounds * #ids * #tokens > Engine.SOUND_CAP and "cap") or nil
+    end
+    local raidSet = Engine.RaidSet(g, g.clones and Engine.CopyLayout(data, plan) or "stack")
+    local inRaid = raidSet and why(true) or nil
+    local inParty = inRaid                                             -- Raid: nobody outside a raid
+    if g.scope ~= "raid" then inParty = why(false) end
+    if inParty == "count" then return none(T("for a group as a whole")) end
+    if inParty then return nil, T("Play Sound is not played: this display matches too many spells on too many members.") end
+    local moment
+    if plan.nameless then
+      moment = gained and T("a member gains a matching aura that EverAuras knows") or T("a member loses a matching aura that EverAuras knows")
+    else
+      moment = gained and T("a member gains the aura") or T("a member loses the aura")
+    end
+    return moment, inRaid ~= nil
+  end
+
+  -- The one rule for a single action: whether it runs. kind: "message" (chat or text-to-speech), "glow" (one that shows a glow
+  -- on another frame) or "sound" (WeakAuras plays it, or the game); custom code always runs. Asked by whatever silences or
+  -- describes an action, so that they cannot disagree.
+  function Engine.ActionRuns(data, plan, when, kind, region)
+    if Engine.OwnActions(data, plan, region) then return true end
+    return kind == "sound" and SoundSource(Action(data, when)) ~= nil and Engine.SoundMoment(data, plan, when) ~= nil
+  end
+
+  -- The silencing. Both of WeakAuras' callers go through Private each time: a display's On Show and On Hide (PerformActions) and
+  -- its conditions (RegionPrototype.lua SendChat, GlowExternal).
+  local chat, glow = Private.HandleChatAction, Private.HandleGlowAction
+  if type(chat) == "function" then
+    function Private.HandleChatAction(kind, message, dest, isUnit, channel, r, g, b, region, cache, when, ...)
+      local data = when ~= nil and type(region) == "table" and region.id and WA.GetData(region.id)   -- a condition gives no 'when'
+      if data and not Engine.ActionRuns(data, decided[data.uid], when, "message", region) then return end
+      return chat(kind, message, dest, isUnit, channel, r, g, b, region, cache, when, ...)
+    end
+  end
+  local lit = setmetatable({}, { __mode = "k" })   -- region -> { [frame] = what puts it out }: glows its On Show or On Hide showed
+  if type(glow) == "function" then
+    function Private.HandleGlowAction(actions, region, ...)
+      local shows = type(actions) == "table" and actions.glow_action == "show" and type(region) == "table" and region.id
+      local data = shows and WA.GetData(region.id)
+      local a = data and type(data.actions) == "table" and data.actions or {}
+      local when = shows and (actions == a.start and "start" or actions == a.finish and "finish") or nil
+      if not when then return glow(actions, region, ...) end           -- hides a glow, or a condition's own
+      if not Engine.ActionRuns(data, decided[data.uid], when, "glow", region) then return end
+      local before = {}
+      for frame, out in pairs(region.active_glows_hidefunc or {}) do before[frame] = out end
+      glow(actions, region, ...)
+      for frame, out in pairs(region.active_glows_hidefunc or {}) do
+        if before[frame] ~= out then lit[region] = lit[region] or {}; lit[region][frame] = out end
+      end
+    end
+  end
+  -- The game draws the display from now on (ApplyUnguarded): a glow its On Show showed on another frame while WeakAuras still
+  -- drew it (the engine's box was off, or it could not be set up in the fight) goes out, as no On Hide may come.
+  function Engine.StopActionGlows(region, data)
+    local on = lit[region]
+    if not on or Engine.OwnActions(data, decided[data.uid], region) then return end
+    lit[region] = nil
+    local glows = region.active_glows_hidefunc or {}
+    for frame, out in pairs(on) do
+      if glows[frame] == out then glows[frame] = nil; pcall(out) end   -- not one a condition has shown there since
+    end
+  end
+
+  -- The texts ------------------------------------------------------------------------------------------------------------
+  local WHENS = { "start", "finish" }
+  -- whether there is such an action: ticked, and with something in it ("glow": one that shows a glow)
+  local function IsSet(a, kind)
+    if kind == "message" then return (a.do_message and a.message_type and Trim(a.message) ~= "") and true or false end
+    if kind == "glow" then
+      return (a.do_glow and a.glow_action == "show" and a.glow_frame_type
+              and (a.glow_frame_type ~= "FRAMESELECTOR" or Trim(a.glow_frame) ~= "")) and true or false
+    end
+    if kind == "code" then return (a.do_custom and Trim(a.custom) ~= "") and true or false end
+    local src, why = SoundSource(a)
+    return src ~= nil or (why == "kit" and Trim(a.sound_kit_id) ~= "")
+  end
+
+  -- When WeakAuras shows ("start") or hides ("finish") a display the game draws: never as its aura comes or goes. "member": a
+  -- display on one member's token (party1, raid3), which hears that the member left through the GROUP_ROSTER_UPDATE hunk of
+  -- engine_hunks.py.
+  local TAKE = { target = "as you take a target", focus = "as you set a focus", pet = "as your pet appears", member = "as that group member joins" }
+  local LOSE = { target = "as you clear your target", focus = "as you clear your focus", pet = "as your pet goes", member = "as that group member leaves" }
+  function Engine.ShowMoments(data, plan, when)
+    local start, seen = when == "start", {}
+    local out = { start and T("as it loads") or T("as it unloads") }
+    for _, tr in ipairs(data.triggers) do
+      local t = type(tr) == "table" and tr.trigger
+      if type(t) == "table" and t.type == "aura2" and not t.unitExists then   -- 'Show If Unit Does Not Exist': no unit matters
+        local unit = t.unit == "member" and Trim(t.specificUnit):lower() or t.unit or "player"
+        local s = (start and TAKE or LOSE)[UNIT_OK[unit] == "group" and "member" or unit]
+        if s and not seen[s] then seen[s] = true; out[#out + 1] = T(s) end
+      end
+    end
+    if (plan.gates or 0) > 0 then out[#out + 1] = start and T("as its other triggers come true") or T("as its other triggers stop") end
+    local last = table.remove(out)
+    return #out > 0 and (table.concat(out, ", ") .. T(" or ") .. last) or last
+  end
+
+  -- the end of a sentence on a sound the game plays, after its moment
+  local function SoundTail(plan, partyOnly)
+    return (plan.stacks and T(", whatever its stacks") or "") .. T(", also in combat") .. (partyOnly and T(", not in a raid") or "")
+           .. ((plan.gates or 0) > 0 and T(", and also while the display's other triggers hide it") or "")
+  end
+
+  -- An Aura trigger that WeakAuras reads itself and can lose sight of in a fight: none that shows all the time, nor one whose
+  -- spells the game never hides.
+  local function CanLose(data)
+    for _, tr in ipairs(type(data.triggers) == "table" and data.triggers or {}) do
+      local t = type(tr) == "table" and tr.trigger
+      if type(t) == "table" and t.type == "aura2" and (t.matchesShowOn ~= "showAlways" or Engine.IsGroupTrigger(t)) then
+        local ids = {}
+        for _, id in ipairs(t.useExactSpellId and not t.useName and type(t.auraspellids) == "table" and t.auraspellids or {}) do
+          ids[#ids + 1] = tonumber(id)
+        end
+        if not NeverSecret(ids) then return true end
+      end
+    end
+    return false
+  end
+
+  -- The Display tab on a display's On Show and On Hide, a list of paragraphs (the sounds the game plays have their own line);
+  -- empty where no action is set. plan: the display's, nil or false where WeakAuras reads the aura itself.
+  function Engine.ActionNotes(data, plan)
+    local out, own = {}, Engine.OwnActions(data, plan)
+    if own == "copies" then return out end
+    if own then
+      local any = false
+      for _, when in ipairs(WHENS) do
+        for _, kind in ipairs({ "message", "glow", "sound", "code" }) do any = any or IsSet(Action(data, when), kind) end
+      end
+      if not any then return out end
+      if own ~= "scan" then
+        out[1] = T("|cff33ff99Actions:|r On Show and On Hide, sounds too, run when WeakAuras shows or hides the display (%s; %s), not when the aura comes or goes.")
+          :format(Engine.ShowMoments(data, plan, "start"), Engine.ShowMoments(data, plan, "finish"))
+      elseif CanLose(data) then
+        out[1] = T("Its On Show and On Hide actions follow what WeakAuras can see, so in a fight they can run although nothing happened to the aura.")
+      end
+      return out
+    end
+    local off, instead, partyOnly = {}, {}, false
+    for _, when in ipairs(WHENS) do
+      local a, what = Action(data, when), {}
+      if IsSet(a, "message") and not Engine.ActionRuns(data, plan, when, "message") then
+        what[1] = a.message_type == "TTS" and T("Text-to-speech") or T("Chat Message")
+      end
+      if IsSet(a, "glow") and not Engine.ActionRuns(data, plan, when, "glow") then what[#what + 1] = T("Glow External Element") end
+      if #what > 0 then
+        off[#off + 1] = (when == "start" and T("'On Show' %s") or T("'On Hide' %s")):format(table.concat(what, T(" and ")))
+        local moment, limit = Engine.SoundMoment(data, plan, when)
+        if moment and not IsSet(a, "sound") then instead[#instead + 1], partyOnly = moment, partyOnly or limit end
+      end
+    end
+    if #off > 0 then
+      out[1] = T("|cffff9933Actions:|r %s: not run. The game draws this display, so WeakAuras does not know when its aura comes or goes."):format(table.concat(off, ", "))
+      if #instead > 0 then
+        out[1] = out[1] .. " " .. T("Use 'Play Sound' with a sound file instead: the game plays it when %s%s."):format(
+          table.concat(instead, T(" or when ")), SoundTail(plan, partyOnly))
+      end
+    end
+    for _, when in ipairs(WHENS) do
+      if IsSet(Action(data, when), "code") then
+        out[#out + 1] = (when == "start"
+          and T("|cffff9933Note:|r custom code in 'On Show' runs when WeakAuras shows the display (%s), not when the aura comes or goes.")
+          or T("|cffff9933Note:|r custom code in 'On Hide' runs when WeakAuras hides the display (%s), not when the aura comes or goes."))
+          :format(Engine.ShowMoments(data, plan, when))
+      end
+    end
+    return out
+  end
+
+  -- The Actions tab, under On Show ("start") and On Hide ("finish"), also before an action is set: what works there. nil for a
+  -- group, a display without an Aura trigger and one whose actions run as in WeakAuras.
+  function Engine.ActionsTab(data, when)
+    if type(data) ~= "table" or data.controlledChildren or Engine.HasNoAuraTrigger(data) then return nil end
+    local plan = Engine.Classify(data)
+    local own = Engine.OwnActions(data, plan)
+    if own == "scan" and when == "start" and CanLose(data) then
+      -- an Empty Base Region has no such line on its Display tab, only on its Trigger tab
+      return ENGINE_REGIONS[data.regionType]
+        and T("|cffff8800Not engine-driven:|r WeakAuras reads this aura itself. In a fight it loses sight of most auras, so On Show and On Hide can run although nothing happened to the aura. The Display tab says why the game does not draw it.")
+        or T("|cffff8800Not engine-driven:|r WeakAuras reads this aura itself. In a fight it loses sight of most auras, so On Show and On Hide can run although nothing happened to the aura. The Trigger tab says why the game does not draw it.")
+    end
+    if own then return nil end
+    local lines = { T("|cffff9933The game draws this display, so WeakAuras does not know when its aura comes or goes. Here:|r") }
+    local function add(line) lines[#lines + 1] = "- " .. line end
+    local moment, more = Engine.SoundMoment(data, plan, when)
+    add(moment and T("Play Sound works with a sound file (not a Sound Kit ID): the game plays it once when %s%s."):format(moment, SoundTail(plan, more))
+        or more)
+    if when == "finish" and Engine.SoundMoment(data, plan, "start") then add(T("Stop Sound does not stop a sound the game plays.")) end
+    add(T("Chat Message (also Text-to-speech) and Glow External Element are not run, except to hide a glow."))
+    add((when == "start" and T("Custom runs when WeakAuras shows the display (%s), whether the aura is there or not.")
+         or T("Custom runs when WeakAuras hides the display (%s), whether the aura is there or not.")):format(Engine.ShowMoments(data, plan, when)))
+    if when == "start" then
+      lines[#lines + 1] = T("To send a message or glow a frame anyway, use a condition on the Conditions tab: it does so when its own check becomes true, such as 'In Combat', whether the aura is there or not.")
+    end
+    return table.concat(lines, "\n")
+  end
+
+  -- The sound and speech icons in the options' list (called as a display is added, after the trigger side has taken its
+  -- verdict): what is not played is not promised. The keys stay, so a click still opens the Actions tab.
+  local icons = Private.UpdateSoundIcon
+  if type(icons) == "function" then
+    function Private.UpdateSoundIcon(data, ...)
+      icons(data, ...)
+      local plan = data.uid and decided[data.uid]
+      if not plan then return end
+      local speech, sound, plays = false, false, false
+      for _, when in ipairs(WHENS) do
+        local a = Action(data, when)
+        if a.message_type == "TTS" and IsSet(a, "message") and not Engine.ActionRuns(data, plan, when, "message") then speech = true end
+        if IsSet(a, "sound") then sound, plays = true, plays or Engine.ActionRuns(data, plan, when, "sound") end
+      end
+      if speech then
+        Private.AuraWarnings.UpdateWarning(data.uid, "tts_action", "tts", T("This aura has a Text-to-speech action that is not run here (see its Actions tab)."))
+      end
+      if sound and not plays then
+        Private.AuraWarnings.UpdateWarning(data.uid, "sound_action", "sound", T("This aura has a sound that is not played here (see its Actions tab)."))
+      end
+    end
+  end
+
+  -- The engine's own re-add (Engine.ReAdd: a spell seen for the first time, a spell learned) unloads the display and loads it
+  -- again. Nothing happens to the aura, so On Hide says, plays and lights nothing then (Engine.quiet: the display's id); its
+  -- custom code runs, and so does what stops a sound or hides a glow.
+  local perform = Private.PerformActions
+  if type(perform) == "function" then
+    function Private.PerformActions(data, when, region, ...)
+      if Engine.quiet ~= nil and Engine.quiet == data.id then
+        local a = Action(data, when)
+        local calm = setmetatable({ do_message = false, do_sound = false, do_glow = a.glow_action ~= "show" and a.do_glow }, { __index = a })
+        data = setmetatable({ actions = setmetatable({ [when] = calm }, { __index = data.actions }) }, { __index = data })
+      end
+      return perform(data, when, region, ...)
+    end
+  end
+end
+
 ---------------------------------------------------------------------------- dynamic groups
 -- A Dynamic Group closes the gap when a child hides. Engine-driven children never hide for WeakAuras (their
 -- trigger is handed to the game), so WA lays the group out as if every child were shown. When every child
@@ -11199,6 +11502,7 @@ local function ApplyUnguarded(region)
     if handler then handler("engine (aura sound): " .. tostring(errS)) end
   end
   Engine.StopRoutedLoop(att, region, data)
+  Engine.StopActionGlows(region, data)
   att.rangeSpell = nil
   if WantsRangeGate(data, plan) then
     local spell = RangeSpell(data, plan)
@@ -11254,7 +11558,12 @@ function Engine.ReAdd(data)
   local id = data.id
   local reload = WA.IsAuraLoaded and WA.IsAuraLoaded(id) == true and not data.controlledChildren and not WA.IsPaused()
      and WA.IsLoginFinished() and not Private.IsOptionsProcessingPaused()
-  if reload then Private.UnloadDisplays({ [id] = true }) end
+  if reload then
+    Engine.quiet = id                  -- its On Hide announces nothing (On Show and On Hide, above)
+    local ok, err = pcall(Private.UnloadDisplays, { [id] = true })
+    Engine.quiet = nil
+    if not ok then error(err, 0) end
+  end
   Engine.reAdding = reload             -- its group's row keeps its place meanwhile (AnchorStart)
   xpcall(WA.Add, Private.GetErrorHandlerUid(data.uid, "ForeverEngine re-add"), data)
   Engine.reAdding = nil

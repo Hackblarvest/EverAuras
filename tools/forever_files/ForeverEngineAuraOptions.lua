@@ -291,4 +291,35 @@ table.insert(OptionsPrivate.registerRegions, function()
       return options
     end
   end
+
+  -- The Actions tab: what On Show and On Hide do on a display the game draws, or in a fight on one it does not draw
+  -- (Engine.ActionsTab), right under the headings 'On Show' (order 0.5) and 'On Hide' (20.5), so also before an action is set.
+  -- With several displays selected, or a group, the tab shows and changes the options of all of them at once: the note stands
+  -- there only when it is the same for every one. The options look GetActionOptions up each time they build the tab.
+  local origActions = OptionsPrivate.GetActionOptions
+  if origActions and not OptionsPrivate.foreverActionsWrapped then
+    OptionsPrivate.foreverActionsWrapped = true
+    local function Note(data, when)
+      if not data.controlledChildren then return Engine.ActionsTab(data, when) end
+      local same
+      for child in Private.TraverseLeafs(data) do
+        local note = Engine.ActionsTab(child, when)
+        if not note or (same and note ~= same) then return nil end
+        same = note
+      end
+      return same
+    end
+    function OptionsPrivate.GetActionOptions(data, ...)
+      local action = origActions(data, ...)
+      local args = type(action) == "table" and action.args
+      for when, order in pairs(type(args) == "table" and { start = 0.55, finish = 20.55 } or {}) do
+        args[when .. "_foreverEngineNote"] = {
+          type = "description", order = order, width = WA.doubleWidth, fontSize = "medium",
+          name = function() return Note(data, when) or "" end,
+          hidden = function() return Note(data, when) == nil end,
+        }
+      end
+      return action
+    end
+  end
 end)
