@@ -1537,7 +1537,7 @@ do
       local t = tr and tr.trigger
       if t and t.type == "aura2" and t.matchesShowOn ~= "showOnMissing" then auraIdx = i; break end
     end
-    local kinds, nsyms, lits = {}, 0, false
+    local kinds, nsyms, lits, blank, key = {}, 0, false, false, nil
     for _, part in ipairs(parts) do
       if part.sym then
         local sym = part.sym
@@ -1548,7 +1548,7 @@ do
           end
           sym = rest
         end
-        part.key = sym
+        part.key, key = sym, sym
         nsyms = nsyms + 1
         if DURATION_SYMS[sym] then kinds.dur = true
         elseif sym == "s" then kinds.count = (kinds.count or 0) + 1
@@ -1558,10 +1558,11 @@ do
         else
           return nil, T("the text uses %%%s, which the engine cannot draw (it draws %%p, %%t, %%s, %%n and %%i)"):format(sym)
         end
-      elseif part.lit:find("%S") or part.lit:find("\n", 1, true) then   -- an empty line moves the text, as in WA
-        lits = true
-      end
+      elseif part.lit:find("%S") then lits = true
+      elseif part.lit:find("\n", 1, true) then blank = true end
     end
+    -- an empty line moves the text, as in WA, but is no other words beside a lone %n, which the game writes without it
+    if blank and not (nsyms == 1 and key == "n") then lits = true end
     if kinds.name and not (nsyms == 1 and not lits) then
       return nil, T("a text with other words can show the aura's name only when the display tracks one spell")
     end
@@ -1592,9 +1593,9 @@ do
   -- then, as that trigger's state is the engine's constant one. Not one that reads another trigger, by its number or by
   -- 'Dynamic Information' (without a number): that trigger's values WA does have. Nil when the text has none.
   -- other: its other values instead (%unitCount, %casterName ...), which that state leaves empty or never changes; the
-  -- unit itself is right there, and a custom text (%c) is its function's.
+  -- unit itself is right there, and a custom text (%c) is its function's. plan nil: by the data alone (Engine.AuraSet).
   function Engine.ReadsAuraOnly(data, plan, text, other)
-    local aura = plan and plan.auraTriggers or {}
+    local aura = plan and plan.auraTriggers or Engine.AuraSet(data)
     local trs = type(data.triggers) == "table" and data.triggers or {}
     local di = trs[trs.activeTriggerMode or 0] and trs.activeTriggerMode or 1
     local any
@@ -3973,6 +3974,11 @@ do
       elseif sub.type == "subtext" then
         local role = roles[i]
         if role or i == nameAt then
+          -- other words of a condition that switches it on are WeakAuras' own (Engine.ShowsOther)
+          if key == "text_text" and (place == "own" or place == "row") and Engine.OwnWords(data, chg.value)
+             and Engine.SubPropOn(data, i, "text_visible", plan) then
+            return always and "own" or "label", (Trim(chg.value):gsub("|", "||"))
+          end
           -- the game writes it, or it is hidden (Engine.SubTextNotes says so)
           if role == "time" or role == "stacks" or Same(sub[key], chg.value) then return nil end
           local words = key == "text_text" and Trim(tostring(chg.value or "")) ~= ""
@@ -3983,10 +3989,14 @@ do
         end
         if sub.text_visible == false then
           if key ~= "text_visible" or not chg.value then return nil end
-          if Takes(data, sub.text_text, aura) then return always and "text" or live and "lost" or nil, name end
-          local words = Trim(tostring(sub.text_text or "")):gsub("|", "||")
+          local words = Trim(tostring(sub.text_text or ""))
+          local reads = Takes(data, words, aura)
+          -- what it shows then: the condition's words, or its own with those custom code may give it
+          local given = (reads or words == "") and (Engine.GivenWords(data, i) or Engine.WAText(data, i) and words) or nil
+          if reads and not given then return always and "text" or live and "lost" or nil, name end
+          words = (given or words):gsub("|", "||")
           if words == "" then return nil end
-          if not always and place ~= "frame" then return "label", words, DrawnIfOn(data, i, plan) end
+          if not always and place ~= "frame" then return "label", words, not given and DrawnIfOn(data, i, plan) end
         end
       elseif sub.type == "subborder" then
         if not always then
@@ -6373,7 +6383,8 @@ end
 -- them ("Left: %p", "x%s": plans[i], their TextPlan), "pair" time and stacks in one text (plans[i] too),
 -- "time" / "stacks" a text whose time / stacks another text already took (hidden, not left reading its words
 -- alone; by.time / by.stacks, the third value: that other text); nil: anything else. The one walk of
--- MirrorTexts, Engine.SubTextNotes and Engine.UsesDurationText.
+-- MirrorTexts, Engine.SubTextNotes and Engine.UsesDurationText. Stacks with words, and a later text beside one with
+-- the time or the stacks alone, stay WA's own where WA has something to show in them (Engine.WAText).
 function Engine.SubTextRoles(data)
   local roles, plans, by, haveP, haveS = {}, {}, {}, nil, nil
   local durTexts = {}       -- the time alone in another form: only when no bare %p or pair takes the time
@@ -6382,9 +6393,11 @@ function Engine.SubTextRoles(data)
     if sub.type == "subtext" and sub.text_visible ~= false then
       local txt = Trim(sub.text_text)
       if txt == "%p" then
-        if not haveP then roles[i], haveP, by.time = "p", "lone", i else roles[i] = "time" end
+        if not haveP then roles[i], haveP, by.time = "p", "lone", i
+        elseif haveP == "pair" or not Engine.WAText(data, i) then roles[i] = "time" end
       elseif txt == "%s" then
-        if not haveS then roles[i], haveS, by.stacks = "s", "lone", i else roles[i] = "stacks" end
+        if not haveS then roles[i], haveS, by.stacks = "s", "lone", i
+        elseif haveS == "pair" or not Engine.WAText(data, i) then roles[i] = "stacks" end
       else
         local tp = Engine.PairSubPlan(data, txt)
         local dtp = not tp and Engine.DurSubPlan(data, txt)
@@ -6396,25 +6409,67 @@ function Engine.SubTextRoles(data)
           durTexts[#durTexts + 1] = { i = i, tp = dtp }
         else
           local ctp = TextPlan(data, txt)
-          if ctp and ctp.kind == "count" then countTexts[#countTexts + 1] = { i = i, tp = ctp } end
+          if ctp and ctp.kind == "count" and (ctp.pure or not Engine.WAText(data, i)) then
+            local first = ctp.pure and not (countTexts[1] and countTexts[1].tp.pure)       -- the stacks alone go first, as a '%s'
+            table.insert(countTexts, first and 1 or #countTexts + 1, { i = i, tp = ctp })
+          end
         end
       end
     end
   end
   -- like a bare %p, on the duration text (plans[i]: how it reads), when nothing else took it; else hidden like a later %p
   for k, d in ipairs(durTexts) do
-    if not haveP and k == 1 then roles[d.i], plans[d.i], by.time = "p", d.tp, d.i else roles[d.i] = "time" end
+    if not haveP and k == 1 then roles[d.i], plans[d.i], by.time = "p", d.tp, d.i
+    elseif haveP == "pair" or not Engine.WAText(data, d.i) then roles[d.i] = "time" end
   end
   for k, c in ipairs(countTexts) do
-    if not haveS and k == 1 then roles[c.i], plans[c.i], by.stacks = "s", c.tp, c.i else roles[c.i] = "stacks" end
+    if not haveS and k == 1 then roles[c.i], plans[c.i], by.stacks = "s", c.tp, c.i
+    elseif haveS == "pair" or not Engine.WAText(data, c.i) then roles[c.i] = "stacks" end
   end
   return roles, plans, by
 end
 
+-- The display's Aura triggers, as plan.auraTriggers, from the data alone (the roles are asked for before there is a plan).
+function Engine.AuraSet(data)
+  local set = {}
+  for i, tr in ipairs(type(data.triggers) == "table" and data.triggers or {}) do
+    local t = type(tr) == "table" and tr.trigger
+    if type(t) == "table" and t.type == "aura2" then set[i] = true end
+  end
+  return set
+end
+
+-- Whether words a condition gives a text are more than the aura's time and stacks ("KICK", the time of another trigger): WA
+-- has those.
+function Engine.OwnWords(data, words)
+  return type(words) == "string" and Trim(words) ~= "" and not Engine.ReadsAuraOnly(data, nil, words)
+end
+
+-- The first such words a condition WA applies itself can give sub-text i, or nil.
+function Engine.GivenWords(data, i)
+  local aura, name = Engine.AuraSet(data), ("sub.%d.text_text"):format(i)
+  for _, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
+    if type(c) == "table" and not Engine.NeverFires(c.check, aura, data) then
+      for _, chg in ipairs(type(c.changes) == "table" and c.changes or {}) do
+        if type(chg) == "table" and chg.property == name and Engine.OwnWords(data, chg.value) then return Trim(chg.value) end
+      end
+    end
+  end
+end
+
+-- Whether WA's own sub-text i has something to show on a display the game draws, though it has a time or stacks in it: they
+-- are not the aura's but those of the trigger the display takes its Dynamic Information from, which WA does have, or a
+-- condition gives it other words, or the display's custom code may. Hidden, the player would miss that.
+function Engine.WAText(data, i)
+  return Engine.ReadsAuraOnly(data, nil, data.subRegions[i].text_text) == false or Engine.GivenWords(data, i) ~= nil
+         or Engine.CodeTouchesSubs(data, { auraTriggers = Engine.AuraSet(data) })
+end
+
 -- A text with the aura's time or stacks that is off, and that a condition WA applies itself can switch on: WA's own would
--- show its words only, so it stays hidden (Engine.KeepHidden). Not on Show On: Always, where WA's texts are its own.
+-- show its words only, so it stays hidden (Engine.KeepHidden), unless it has others to show (Engine.WAText). Not on Show
+-- On: Always, where WA's texts are its own.
 function Engine.WordsOnly(data, i, sub)
-  if sub.type ~= "subtext" or sub.text_visible ~= false or not Engine.SubPropOn(data, i, "text_visible") then return false end
+  if sub.type ~= "subtext" or sub.text_visible ~= false or not Engine.SubPropOn(data, i, "text_visible") or Engine.WAText(data, i) then return false end
   local plan = data.uid and decided[data.uid] or nil
   return plan and plan.mode ~= "always" and Engine.ReadsAuraOnly(data, plan, sub.text_text) or false
 end
@@ -6442,12 +6497,16 @@ local function MirrorTexts(att, region, data, useShadows, plan)
   local haveP, haveS, haveN, pair, loneP
   local noP, onlyP = plan and plan.twinNoP, plan and plan.twinOnlyP
   local ri = 0
+  local base = region.id and WA.GetData(region.id) or data          -- WA's own are on or off by it, not by a look's data
   for i, sub in ipairs(data.subRegions or {}) do
     if Private.subRegionTypes[sub.type] then
       ri = ri + 1
       local live = region.subRegions and region.subRegions[ri]
       local role = roles[i]
-      if role and live then att.mirrored[ri] = Engine.SubTag(region, i) end
+      local bsub = type(base.subRegions) == "table" and base.subRegions[i] or sub
+      local on = live and Engine.SubOn(bsub)
+      -- one that is off there (a look switches it on) shows only by a condition of WA's own, with what WA has for it
+      if live and (role and on or Engine.WordsOnly(data, i, bsub)) then att.mirrored[ri] = Engine.SubTag(region, i) end
       if onlyP and role ~= "p" then
         -- the row's own frames draw it
       elseif role == "p" and noP then
@@ -6470,10 +6529,8 @@ local function MirrorTexts(att, region, data, useShadows, plan)
       elseif not role and not haveN and useShadows and s.name and sub.type == "subtext" and sub.text_visible ~= false
              and Trim(sub.text_text) == "%n" then
         haveN = true
-        if live then att.mirrored[ri] = Engine.SubTag(region, i) end
+        if on then att.mirrored[ri] = Engine.SubTag(region, i) end
         StyleShadowText(region, s.name, sub, true, att); s.name:SetAlpha(1)
-      elseif live and Engine.WordsOnly(data, i, sub) then
-        att.mirrored[ri] = Engine.SubTag(region, i)
       end
     end
   end
@@ -6588,16 +6645,16 @@ end
 -- (replaced by the static glow) and, when asked, the border. Joins att.mirrored, so OnLayout hides them
 -- and TurnOff gives them back. Only ones that are on: handing back cannot show one that was off.
 local function HideStaticDecor(att, region, data, withBorder)
-  -- a border is on or off as WA draws it (the display's own data): a look that turns an off border on must
-  -- not hand WA's back as shown
-  local base = withBorder and region.id and WA.GetData(region.id) or data
+  -- on or off as WA draws it (the display's own data): a look that turns an off border or glow on must not hand WA's
+  -- back as shown, nor keep WA's glow dark where a condition WA applies itself lights it too
+  local base = region.id and WA.GetData(region.id) or data
   local ri = 0
   for i, sub in ipairs(data.subRegions or {}) do
     if Private.subRegionTypes[sub.type] then
       ri = ri + 1
       local live = region.subRegions and region.subRegions[ri]
       local bsub = type(base.subRegions) == "table" and base.subRegions[i] or sub
-      if live and ((sub.type == "subglow" and sub.glow)
+      if live and ((sub.type == "subglow" and bsub.glow)
                    or (withBorder and sub.type == "subborder" and bsub.border_visible ~= false)) then
         att.mirrored[ri] = Engine.SubTag(region, i)
       end
@@ -8595,6 +8652,11 @@ do
       if raw ~= "" then tp, why = TextPlan(data, raw) end
       if role == "s" and live and not tp.pure and Engine.WordsRefused(tp, live, sub) then
         role, tp, why = nil, nil, T("the game did not take its words around the stack count")
+      elseif not role and tp and tp.kind ~= "plain" and tp.kind ~= "name" then         -- WA's own (Engine.WAText)
+        local trs = data.triggers
+        tp, why = nil, not Engine.ReadsAuraOnly(data, plan, raw)
+            and T("it reads trigger %d ('Dynamic Information'), not the Aura trigger"):format(trs[trs.activeTriggerMode or 0] and trs.activeTriggerMode or 1)
+          or Engine.GivenWords(data, i) and T("a condition WeakAuras applies itself changes it") or T("the display's custom code may change it")
       end
       if raw ~= "" and role then
         for _, n in ipairs(Engine.GameTextNotes(own, ownPlan, gp, i, sub, role, tp)) do out[#out + 1] = n end
@@ -9921,25 +9983,63 @@ do
   end
 end
 
+-- Whether an element of WA's own that the engine hides shows something now that the game does not draw in its place, by the
+-- conditions WA applies itself that are true: a text with other words than the aura's time and stacks, a glow switched on
+-- where a condition the engine draws as a look, before it in the list, switches it off. tag: its data entry (Engine.SubTag).
+function Engine.ShowsOther(region, tag)
+  local data, at = region.id and WA.GetData(region.id), nil
+  for i, sub in ipairs(type(data) == "table" and type(data.subRegions) == "table" and data.subRegions or {}) do
+    if sub == tag then at = i; break end
+  end
+  local ok, active = pcall(WA.GetActiveConditions, region.id, region.cloneId or "")
+  if not (at and ok and type(active) == "table") then return false end
+  local plan = data.uid and decided[data.uid] or nil
+  local used = plan and plan.lookConds or {}
+  local words, off, lit = nil, false, false
+  for ci, c in ipairs(type(data.conditions) == "table" and data.conditions or {}) do
+    for _, chg in ipairs(type(c) == "table" and type(c.changes) == "table" and c.changes or {}) do
+      local key = type(chg) == "table" and type(chg.property) == "string" and chg.property:match("^sub%." .. at .. "%.(.+)$")
+      if key == "text_text" and active[ci] then words = chg.value
+      elseif key == "glow" and used[ci] then off = off or not chg.value
+      elseif key == "glow" and active[ci] then lit = off and chg.value and true or false end
+    end
+  end
+  if tag.type == "subglow" then return lit end
+  if words ~= nil then return Engine.OwnWords(data, words) end
+  return Engine.ReadsAuraOnly(data, nil, tag.text_text) == false
+end
+
 -- A condition WA applies itself switches a text or a glow on by WA's own setter (SetVisible), also when it is undone:
 -- one the engine draws or keeps hidden (att.mirrored) then stood there too, a text with its bare words beside the game's,
--- until WA laid the display out again. It goes out again at once. WA's modify makes a text's setter anew, so each time it
--- is hidden (Engine.OnLayout, after every modify) the setter is looked at. The frames are pooled: sub.foreverHider is the
--- display that hid it last, and only while the frame is still that display's (Engine.MarkedSub).
+-- until WA laid the display out again. It goes out again at once, unless it shows what the game does not draw there
+-- (Engine.ShowsOther; in a row the game packs or sorts it would stand beside the row); asked again as a condition changes
+-- the words of one switched on (sub.foreverOn). WA's modify makes a text's setters anew, so each time it is hidden
+-- (Engine.OnLayout, after every modify) they are looked at. The frames are pooled: sub.foreverHider is the display that hid
+-- it last, and only while the frame is still that display's (Engine.MarkedSub).
 function Engine.KeepHidden(att, sub, tag)
   if type(tag) ~= "table" or (tag.type ~= "subtext" and tag.type ~= "subglow") then return end
-  sub.foreverHider = att
-  local set = sub.SetVisible
+  sub.foreverHider, sub.foreverOn = att, nil
+  local set, change = sub.SetVisible, sub.ChangeText
   if type(set) ~= "function" or set == sub.foreverSetVisible then return end
   sub.foreverSetVisible = function(self, visible, ...)
     set(self, visible, ...)
     local a = visible and self.foreverHider
+    self.foreverOn = nil
     if not (a and a.active) then return end
     for ri, t in pairs(a.mirrored or {}) do
-      if Engine.MarkedSub(a.region, ri, t) == self then self:SetShown(false); return end
+      if Engine.MarkedSub(a.region, ri, t) == self then
+        self.foreverOn = true
+        if a.dynHidden or not Engine.ShowsOther(a.region, t) then self:SetShown(false) end
+        return
+      end
     end
   end
   sub.SetVisible = sub.foreverSetVisible
+  if type(change) ~= "function" then return end
+  function sub.ChangeText(self, ...)
+    change(self, ...)
+    if self.foreverOn then self:SetVisible(true) end
+  end
 end
 
 local function SetMirroredShown(att, shown)
@@ -10817,33 +10917,50 @@ do
       return chat(kind, message, dest, isUnit, channel, r, g, b, region, cache, when, ...)
     end
   end
-  local lit = setmetatable({}, { __mode = "k" })   -- region -> { [frame] = what puts it out }: glows its On Show or On Hide showed
+  -- region -> the glows its On Show or On Hide showed: on = { [frame] = what puts it out }; on a unit frame WA's frame monitor
+  -- goes on with the action, on a frame found later (the login's first look for them takes a moment) or one that takes the unit
+  -- over: action, the stand-in for it that WA got, and unit
+  local lit = setmetatable({}, { __mode = "k" })
   if type(glow) == "function" then
     function Private.HandleGlowAction(actions, region, ...)
       local shows = type(actions) == "table" and actions.glow_action == "show" and type(region) == "table" and region.id
       local data = shows and WA.GetData(region.id)
       local a = data and type(data.actions) == "table" and data.actions or {}
       local when = shows and (actions == a.start and "start" or actions == a.finish and "finish") or nil
-      if not when then return glow(actions, region, ...) end           -- hides a glow, or a condition's own
+      local unitFrame = shows and actions.glow_frame_type == "UNITFRAME"
+      if not when then                                                  -- hides a glow, or a condition's own
+        if unitFrame and lit[region] then lit[region].action = nil end   -- (which WA's monitor follows from now on)
+        return glow(actions, region, ...)
+      end
       if not Engine.ActionRuns(data, decided[data.uid], when, "glow", region) then return end
-      local before = {}
+      local mine, before = lit[region] or { on = {} }, {}
+      lit[region] = mine
+      if unitFrame then
+        actions = setmetatable({}, { __index = actions })
+        mine.action, mine.unit = actions, region.state and region.state.unit
+      end
       for frame, out in pairs(region.active_glows_hidefunc or {}) do before[frame] = out end
       glow(actions, region, ...)
       for frame, out in pairs(region.active_glows_hidefunc or {}) do
-        if before[frame] ~= out then lit[region] = lit[region] or {}; lit[region][frame] = out end
+        if before[frame] ~= out then mine.on[frame] = out end
       end
     end
   end
   -- The game draws the display from now on (ApplyUnguarded): a glow its On Show showed on another frame while WeakAuras still
   -- drew it (the engine's box was off, or it could not be set up in the fight) goes out, as no On Hide may come.
   function Engine.StopActionGlows(region, data)
-    local on = lit[region]
-    if not on or Engine.OwnActions(data, decided[data.uid], region) then return end
+    local mine = lit[region]
+    if not mine or Engine.OwnActions(data, decided[data.uid], region) then return end
     lit[region] = nil
     local glows = region.active_glows_hidefunc or {}
-    for frame, out in pairs(on) do
+    if mine.action and mine.unit then
+      local ok, frame = pcall(WA.GetUnitFrame, mine.unit)              -- the unit's frame now: WA's monitor lit it
+      if ok and frame then mine.on[frame] = glows[frame] end
+    end
+    for frame, out in pairs(mine.on) do
       if glows[frame] == out then glows[frame] = nil; pcall(out) end   -- not one a condition has shown there since
     end
+    if mine.action then mine.action.glow_type = "none" end             -- one not found yet: the monitor has nothing to light there
   end
 
   -- The texts ------------------------------------------------------------------------------------------------------------
@@ -14051,12 +14168,12 @@ local function ComputeSig(region, data, plan)
         tostring(sub.text_fontSize), tostring(sub.text_fontType), tostring(sub.anchor_point), tostring(sub.text_selfPoint),
         tostring(sub.text_anchorXOffset), tostring(sub.text_anchorYOffset), tostring(sub.text_justify),
         sub.text_color and table.concat(sub.text_color, ",") or "", Engine.TimeFormatKey(sub, "text_text_format_"),
-        -- what a copy takes from WA besides (Engine.DrawPlainSubs), and whether a condition or the display's custom code
-        -- keeps it WA's (Engine.TextLive, Engine.CodeTouchesSubs)
+        -- what a copy takes from WA besides (Engine.DrawPlainSubs), and whether a condition, the display's custom code or
+        -- another trigger's number keeps it WA's (Engine.TextLive, Engine.CodeTouchesSubs, Engine.WAText)
         tostring(sub.text_automaticWidth), tostring(sub.text_fixedWidth), tostring(sub.text_wordWrap), tostring(sub.rotateText),
         sub.text_shadowColor and table.concat(sub.text_shadowColor, ",") or "", tostring(sub.text_shadowXOffset),
         tostring(sub.text_shadowYOffset), Engine.TextLive(data, si) and "live" or "",
-        Engine.CodeTouchesSubs(data) and "code" or "" }, "/")
+        Engine.CodeTouchesSubs(data) and "code" or "", Engine.WAText(data, si) and "own" or "" }, "/")
     elseif sub.type == "subglow" then
       parts[#parts + 1] = table.concat({ "glow", tostring(sub.glow), tostring(sub.useGlowColor),
         sub.glowColor and table.concat(sub.glowColor, ",") or "", tostring(sub.glowScale),
