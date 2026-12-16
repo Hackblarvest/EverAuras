@@ -2862,10 +2862,10 @@ do
     local alone = Engine.HasNoAuraTrigger(data)
     local row = gate and not alone and Engine.DynRowPlan(data)
     local hides = gate and not (row and row.sorted)
+    -- (with 'Any Triggers' or an activation of its own the option would hide the display for its other triggers too)
+    local trs = data.triggers
+    local whole = #trs == 1 or trs.disjunctive ~= "any" and trs.disjunctive ~= "custom"
     if f then
-      -- (with 'Any Triggers' or an activation of its own the option would hide the display for its other triggers too)
-      local trs = data.triggers
-      local whole = #trs == 1 or trs.disjunctive ~= "any" and trs.disjunctive ~= "custom"
       local instead = whole and hides and HideInstead(t)
       local how = instead and " " .. T("Untick the filter and use 'Hide by the resource' on the Display tab instead, where the game compares (Hide: %s)."):format(instead)
                   or whole and " " .. T("Untick the filter: the amount can still be shown.") or ""
@@ -2881,8 +2881,14 @@ do
           .. how, short:format(what))
       end
     else
-      local how = gate and (hides and does.alpha and not hidden and T("'Hide by the resource' on the Display tab lets the game compare.")
-                  or alone and GATE_COLOR[data.regionType] and not coloured and T("'Colour below a threshold' on the Display tab lets the game compare."))
+      local how
+      if hides and does.alpha and not hidden then
+        -- (the option only hides: one whose own Alpha is 0 stays hidden with it)
+        how = whole and T("'Hide by the resource' on the Display tab lets the game compare.")
+              .. (tonumber(data.alpha) == 0 and " " .. T("The display's own 'Alpha' there has to be above 0 for that.") or "")
+      elseif gate and alone and GATE_COLOR[data.regionType] and not coloured then
+        how = T("'Colour below a threshold' on the Display tab lets the game compare.")
+      end
       add(Weight(data, does, "never"), (them and T("the game keeps %s secret from addons, also out of combat, so conditions on them (%s) do not match.")
                    or T("the game keeps %s secret from addons, also out of combat, so conditions on it (%s) do not match.")):format(what, c) .. (how and " " .. how or ""),
         (them and T("conditions on %s do not match: the game keeps them secret") or T("conditions on %s do not match: the game keeps it secret")):format(what))
@@ -3426,6 +3432,74 @@ do
     return true
   end
 
+  -- The answers of such a code to every mix of its triggers (bit i - 1 of the key: trigger i is active); nil for any other code, and
+  -- for more than 8 triggers. As it is plain logic on its one argument, it can be run here.
+  local answers = {}
+  function Engine.LogicAnswers(data)
+    local trs = type(data.triggers) == "table" and data.triggers or {}
+    local n, code = #trs, trs.customTriggerLogic
+    if trs.disjunctive ~= "custom" or n > 8 or type(code) ~= "string" then return nil end
+    local key = n .. "\n" .. code
+    if answers[key] == nil then
+      local load = OnlyLogic(code) and loadstring("return " .. code)
+      local ok, f = pcall(load or error)
+      local says = ok and type(f) == "function" and {} or false
+      for mask = 0, says and 2 ^ n - 1 or -1 do
+        local on = {}
+        for i = 1, n do on[i] = math.floor(mask / 2 ^ (i - 1)) % 2 == 1 end
+        local okC, yes = pcall(f, on)
+        says[mask] = okC and yes and true or false
+      end
+      answers[key] = says
+    end
+    return answers[key] or nil
+  end
+  -- whether it can say yes while the triggers of dead (number -> true) are not active
+  local function CanSay(says, n, dead)
+    for mask = 0, 2 ^ n - 1 do
+      local alive = says[mask]
+      for i = 1, n do alive = alive and not (dead[i] and math.floor(mask / 2 ^ (i - 1)) % 2 == 1) end
+      if alive then return true end
+    end
+    return false
+  end
+  -- What such a code makes of triggers that cannot become active: "never", "few" or "combat" where the display needs one of them to
+  -- show, else nil; nil too for a code that never says yes, and for a display that is there only out of combat anyway.
+  local function LogicOutcome(data, r)
+    local says, n = Engine.LogicAnswers(data), #data.triggers
+    if not says then return nil end
+    local none, never, few, calm, fight = {}, {}, {}, {}, {}
+    for i, l in pairs(r.level) do
+      never[i] = l == "never" or nil
+      few[i] = never[i] or l == "few" or nil
+      calm[i] = few[i] or r.calm and r.calm[i] or nil
+      fight[i] = calm[i] or l == "combat" or nil
+    end
+    if not CanSay(says, n, none) then return nil end
+    if not CanSay(says, n, never) then return "never" end
+    if not CanSay(says, n, few) then return "few" end
+    return CanSay(says, n, calm) and not CanSay(says, n, fight) and "combat" or nil
+  end
+  -- Whether such a code still shows a display in a fight where WeakAuras finds none of its auras, and shows it then as it should: so
+  -- does one that leaves the Aura triggers to the conditions ('return t[1]'), or one with an 'or'. Not where none of the other triggers
+  -- can let it show there, nor where an aura is what hides it ('not t[2]'): that one shows although the aura may be there.
+  function Engine.ShowsWithout(data, r)
+    local says, n = Engine.LogicAnswers(data), #data.triggers
+    if not says then return false end
+    local dead, aura = {}, {}
+    for i, tr in ipairs(data.triggers) do
+      local t, l = type(tr) == "table" and tr.trigger, type(r) == "table" and r.level[i]
+      aura[i] = type(t) == "table" and t.type == "aura2" and 2 ^ (i - 1) or 0
+      dead[i] = aura[i] > 0 or l == "never" or l == "few" or l == "combat" or Engine.CalmTrigger(t)
+    end
+    for mask = 0, 2 ^ n - 1 do
+      local blind = mask
+      for i = 1, n do if aura[i] > 0 and math.floor(mask / aura[i]) % 2 == 1 then blind = blind - aura[i] end end
+      if says[blind] and not says[mask] then return false end
+    end
+    return CanSay(says, n, dead)
+  end
+
   -- What the triggers' levels mean for the display, by 'Required for Activation'. Aura triggers beside them are not in r.
   function Engine.TriggerOutcome(data, r)
     if type(r) ~= "table" or type(r.level) ~= "table" then return nil end
@@ -3438,6 +3512,8 @@ do
     local never, few, combat, always, part = count.never or 0, count.few or 0, count.combat or 0, count.always or 0, count.part or 0
     local how = trs.disjunctive or "all"
     if how == "custom" then
+      local dead = never + few + combat > 0 and LogicOutcome(data, r)
+      if dead then return dead end
       if never + few + combat + always + part > 0 then return "part" end
       if worst == "works" and not OnlyLogic(trs.customTriggerLogic) then return "code" end
       return worst
@@ -4919,6 +4995,7 @@ do
     else
       local level, short
       head, level, short = Refused(data, reasons)
+      if level == "combat" and how == "custom" and Ask(Engine.ShowsWithout, data, r) then level = "part" end     -- as with 'Any Triggers'
       say(level)
       for _, s in ipairs(short) do shorts[#shorts + 1] = { RANK[Weigh(how, level)], #shorts, s } end
       if level ~= "works" then take(notes, Ask(Engine.ActionNotes, data, nil)) end
@@ -11101,7 +11178,7 @@ do
     if type(data) ~= "table" or data.controlledChildren or Engine.HasNoAuraTrigger(data) then return nil end
     local plan = Engine.Classify(data)
     local own = Engine.OwnActions(data, plan)
-    if own == "scan" and when == "start" and CanLose(data) then
+    if own == "scan" and when == "start" and CanLose(data) and not Engine.OnlyOutOfCombat(data) then      -- (one never there in a fight loses nothing)
       -- an Empty Base Region has no such line on its Display tab, only on its Trigger tab
       return ENGINE_REGIONS[data.regionType]
         and T("|cffff8800Not engine-driven:|r WeakAuras reads this aura itself. In a fight it loses sight of most auras, so On Show and On Hide can run although nothing happened to the aura. The Display tab says why the game does not draw it.")
