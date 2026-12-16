@@ -15,8 +15,8 @@
 # installing anything when a key part of the engine is not there afterwards (CHECKS in
 # tools/engine_hunks.py).
 #
-# Usage (Git Bash):   bash tools/rebuild_everauras.sh
-#   EVERAURAS_ADDONS=<path to Interface/AddOns>   overrides the install location
+# Usage (Git Bash):   EVERAURAS_ADDONS="<path to Interface/AddOns>" bash tools/rebuild_everauras.sh
+#   EVERAURAS_ADDONS=<path to Interface/AddOns>   the folder to install into: always named, there is no default
 #   EVERAURAS_WORKDIR=<dir>                        build directory (default: m33k-build; wiped on every run)
 #   EVERAURAS_UPSTREAM=<commit|tag|branch>         pins the upstream source (default: latest main).
 #                                                  A file tools/UPSTREAM with the same content does the
@@ -33,7 +33,11 @@ VERSION="1.2.1"
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$TOOLS/.." && pwd)"
 W="${EVERAURAS_WORKDIR:-$ROOT/m33k-build}"
-ADDONS="${EVERAURAS_ADDONS:-/d/World of Warcraft/World of Warcraft/_classic_beta_/Interface/AddOns}"
+ADDONS="${EVERAURAS_ADDONS:-}"
+if [ -z "$ADDONS" ] || [ ! -d "$ADDONS" ]; then
+  echo "!! EVERAURAS_ADDONS must name the Interface/AddOns folder to install into (an existing folder; there is no default)"; exit 1
+fi
+ADDONS="$(cd "$ADDONS" && pwd)"
 UPSTREAM_DIRS="M33Auras M33kAuras M33kAurasArchive M33kAurasModelPaths M33kAurasOptions M33kAurasTemplates WeakAuras"
 
 rm -rf "$W"; mkdir -p "$W"; cd "$W"

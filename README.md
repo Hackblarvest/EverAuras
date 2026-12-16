@@ -131,11 +131,10 @@ and packed by `tools/make_release_zip.py`; build from source (below) to get the 
 
 The repository does **not** vendor WeakAuras. The build script downloads the upstream release and source
 that `tools/UPSTREAM_RELEASE` and `tools/UPSTREAM` name, applies our patches, renames everything to EverAuras
-and installs it:
+and installs it into the folder you name:
 
 ```bash
-bash tools/rebuild_everauras.sh
-# EVERAURAS_ADDONS="<path to Interface/AddOns>"  overrides the install location
+EVERAURAS_ADDONS="<path to Interface/AddOns>" bash tools/rebuild_everauras.sh
 # EVERAURAS_UPSTREAM="<commit|tag|branch>"       another upstream source than the one in tools/UPSTREAM
 #                                                 (without that file: the latest main)
 # EVERAURAS_UPSTREAM_RELEASE="<release tag>"      another release for the libraries than the one in

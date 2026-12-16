@@ -6,8 +6,8 @@ Only for a copy of the version these tools belong to. Everything is checked firs
 there already, every marker, the syntax) and written only when all of it is right: a copy of another version, where the
 hunks do not fit, stays as it was instead of ending as a mix of two.
 
-Usage: python apply_engine_to_installed.py
-       EVERAURAS_ADDONS=<path to Interface/AddOns>   overrides the install location, as for rebuild_everauras.sh
+Usage: EVERAURAS_ADDONS="<path to Interface/AddOns>" python apply_engine_to_installed.py
+       EVERAURAS_ADDONS names the folder with the installed copy, as for rebuild_everauras.sh: there is no default
 """
 import io, os, sys
 
@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from engine_hunks import BUFFTRIGGER2_HUNKS, PROTOTYPES_HUNKS, OPTIONS_HUNKS, CORE_HUNKS, TOC_HUNKS, NEW_FILES, CHECKS, rename
 
-ADDONS = os.environ.get("EVERAURAS_ADDONS") or r"D:\World of Warcraft\World of Warcraft\_classic_beta_\Interface\AddOns"
+ADDONS = os.environ.get("EVERAURAS_ADDONS") or ""
 FILES_SRC = os.path.join(HERE, "forever_files")
 
 
@@ -60,6 +60,8 @@ def apply_hunks(s, hunks, label):
 
 
 def main():
+    if not os.path.isdir(ADDONS):
+        sys.exit("EVERAURAS_ADDONS must name the Interface/AddOns folder with the installed copy (there is no default)")
     texts = {rel: rename(read(os.path.join(FILES_SRC, src_name))) for src_name, rel in NEW_FILES}   # each file as it is to be
     for rel, hunks in [("M33kAuras/BuffTrigger2.lua", BUFFTRIGGER2_HUNKS), ("M33kAuras/Prototypes.lua", PROTOTYPES_HUNKS)] \
             + list(OPTIONS_HUNKS.items()) + list(CORE_HUNKS.items()) + [(rel, [(old, to)]) for rel, old, to in TOC_HUNKS]:
