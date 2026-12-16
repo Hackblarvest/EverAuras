@@ -45,7 +45,7 @@ C.FEATURES = {
       "r:init.SetApplicationCount", "r:init.SetMouseClickEnabled", "r:init.EnableMouseMotion",
       "r:post.SetAuraSlotFilterString", "r:post.SetAuraSlotCandidateFilters", "r:post.SetAuraSlotEnabled",
       "r:post.SetUnit", "r:post.UpdateAllAuras",
-      "e:PLAYER_REGEN_ENABLED", "e:PLAYER_ENTERING_WORLD", "e:PLAYER_TARGET_CHANGED", "e:PLAYER_FOCUS_CHANGED",
+      "e:PLAYER_REGEN_DISABLED", "e:PLAYER_REGEN_ENABLED", "e:PLAYER_ENTERING_WORLD", "e:PLAYER_TARGET_CHANGED", "e:PLAYER_FOCUS_CHANGED",
       "e:UNIT_PET" } },
   -- the aura button lets its icon texture go, and takes it back when the display's Icon Source changes (Engine.SlotIcon)
   { name = "Manual Icon", items = { "r:post.ClearIcon", "r:post.SetIcon" } },

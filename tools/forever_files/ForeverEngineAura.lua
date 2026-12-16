@@ -138,9 +138,9 @@ end
 -- WeakAuras' own flag, set plainly by its Expand / Collapse, never a secret. Two kinds hang elsewhere: a child of a group
 -- sorted by the time left is drawn in the group's row, which WeakAuras shows while it shows any child of the group; and
 -- copies on the members' unit frames follow the members and the display's load, not its other triggers
--- (Engine.GateCopies; only while the display draws copies: att.copyLayout outlives them). A child on standby in a sorted
--- row is not counted, though the row keeps its spells (Dyn.Members): WeakAuras does not load it, and until it first loads
--- it has no region, so nothing of the engine's to count.
+-- (Engine.GateCopies; only while the display draws copies: att.copyLayout outlives them). A display on standby is not
+-- counted, though the engine has set it up already (Engine.RunStandby): WeakAuras does not load it, and its Dynamic Group
+-- gives it no place (Dyn.GateLinks).
 function Engine.DrawnNow(region, att)
   if not (type(att) == "table" and att.active and type(region) == "table") then return false end
   if WA.IsAuraLoaded and region.id and WA.IsAuraLoaded(region.id) ~= true then return false end
@@ -2279,8 +2279,8 @@ do
 
   -- A display WeakAuras loads only in a fight ('In Combat', 'In Encounter', 'Secret Restrictions Active'): its
   -- sounds would be added as it loads and go as it unloads, so a fight whose restriction refuses them (an
-  -- encounter's was not probed) would never play them. They stay registered while it is not loaded instead
-  -- (ApplySounds).
+  -- encounter's may) would never play them. They stay registered while it is not loaded instead, once it has
+  -- loaded (ApplySounds).
   function Engine.FightLoad(data)
     local l = type(data.load) == "table" and data.load or {}
     if l.use_never then return false end
@@ -2294,7 +2294,7 @@ do
   local function SoundLoadNote(data)
     local l = type(data.load) == "table" and data.load or {}
     if Engine.FightLoad(data) then
-      return T("Its Load tab loads it only in a fight: its sounds are registered out of combat already and stay while it is not loaded, so the game plays them from the start of every fight, also one that might refuse new sounds (a boss fight), and outside the fight too.")
+      return T("Its Load tab loads it only in a fight: from its first load on its sounds stay registered, also while it is not loaded, so the game plays them from the start of every later fight, also one that might refuse new sounds (a boss fight), and outside the fight too.")
     end
     if l.use_encounter == false or l.use_alive ~= nil or l.use_ingroup ~= nil or l.use_groupSize ~= nil
        or l.use_group_leader ~= nil or l.use_raid_role ~= nil then
@@ -4228,8 +4228,11 @@ function Engine.SubFont(sub)
 end
 
 -- Returns the points it set (WA's one point for the sub-text). onto: hung at the same place of that frame of ours
--- instead (Engine.LayerAnchors), never on WA's frames.
+-- instead (Engine.LayerAnchors), never on WA's frames. So are the texts on a member's copy (att.copyOf: the time, the
+-- stacks and the name): on the copy's host, which stands at the member's place, in a row or on a unit frame, while WA's
+-- frames stay at the display's own. Not a bar's, whose bar and icon still lie on WA's.
 local function StyleShadowText(region, fs, sub, isCount, att, onto)
+  if not onto and att and att.copyOf and not att.isBar then onto = att.host end
   fs:SetFont(Engine.SubFont(sub))
   if isCount and sub.text_color then fs:SetTextColor(unpack(sub.text_color)) end -- duration colour is engine-owned
   if sub.text_shadowColor then fs:SetShadowColor(unpack(sub.text_shadowColor)) end
@@ -6550,12 +6553,14 @@ do
     end
   end
 
-  -- points WA hangs a sub-text by on its own frames, moved onto layer (an animation's copy, which moves on its own):
-  -- WA hangs it on its icon or on the icon's inner / outer frame, all on the display's centre, so the same point of
-  -- the layer, shifted by half the size difference. WA zooms its region (its own Start or Main, such as Grow or
-  -- Pulse: Icon:Scale) and the frames on it with it: their sizes as at rest (one zoomed to nearly nothing is read
-  -- as it is).
+  -- points WA hangs a sub-text by on its own frames, moved onto layer (an animation's copy, which moves on its own; a
+  -- member's copy, which stands elsewhere): WA hangs it on its icon or on the icon's inner / outer frame, all on the
+  -- display's centre, so the same point of the layer, shifted by half the size difference. WA zooms its region (its own
+  -- Start or Main, such as Grow or Pulse: Icon:Scale) and the frames on it with it: their sizes as at rest (one zoomed to
+  -- nearly nothing is read as it is). WA sizes the inner / outer frames as the display tells it of a new size, which may be
+  -- after this look: told here first.
   function Engine.LayerAnchors(region, pts, layer)
+    if region.UpdateInnerOuterSize then pcall(region.UpdateInnerOuterSize) end
     local okW, w, h = pcall(function() return region:GetWidth(), region:GetHeight() end)
     local zx, zy = tonumber(region.scalex) or 1, tonumber(region.scaley) or 1
     if not (zx >= 0.1 and zy >= 0.1) then zx, zy = 1, 1 end
@@ -8263,7 +8268,8 @@ end
 -- try), the display keeps what it has and waits (soundSig nil: Engine.RetrySounds), except what has to go
 -- (RemoveAuraSound is not restricted). WeakAuras plays nothing of a display it does not load (its Load tab), so
 -- neither does the game: the sounds are removed and registered again when it loads (Engine.LoadSounds), except
--- for a display loaded only in a fight (Engine.FightLoad). A registration the game refused is tried again by
+-- for a display loaded only in a fight that has loaded before (Engine.FightLoad; not one only set up for its first
+-- fight, Engine.RunStandby). A registration the game refused is tried again by
 -- Engine.RetrySounds, or when something changes (soundFailSig: not on every roster change or load scan with the
 -- same signature); it is reported once where the game has always taken them (Engine.SoundSafe).
 local function ApplySounds(att, region, data, plan)
@@ -8272,7 +8278,8 @@ local function ApplySounds(att, region, data, plan)
   local ids, idSig = Engine.SoundIds(plan)
   local loaded = not (WA.IsAuraLoaded and region.id) or WA.IsAuraLoaded(region.id) == true
   att.soundLoaded = loaded                                        -- WeakAuras' load state (Engine.LoadSounds)
-  if not loaded and Engine.FightLoad(data) then loaded = true end
+  att.soundSeen = att.soundSeen or loaded
+  if not loaded and att.soundSeen and Engine.FightLoad(data) then loaded = true end
   local want, sig = {}, { plan.unit, idSig }
   if routes and api then
     for _, when in ipairs({ "start", "finish" }) do
@@ -8485,7 +8492,7 @@ do
                  RIGHT = { 1, 0.5 }, BOTTOMLEFT = { 0, 0 }, BOTTOM = { 0.5, 0 }, BOTTOMRIGHT = { 1, 0 } }
   local states = {}      -- group id -> the chain
   local lastSig = {}     -- group id -> plan signature (or reason) last acted on
-  local queued = {}      -- group id -> true while its children are queued to re-apply
+  local queued = {}      -- group id -> what re-applies its children, while that is queued (Requeue)
   local failReported = false
 
   local function RegionOf(id)
@@ -8510,9 +8517,9 @@ do
     if not (gdata and gdata.regionType == "dynamicgroup") then return nil end
     local grow = gdata.grow or "DOWN"
     local g = GROW[grow]
-    if not g then return nil, T("it grows in a circle, a grid or by custom code") end
-    if gdata.useAnchorPerUnit then return nil, T("it anchors per unit") end
-    if (tonumber(gdata.stagger) or 0) ~= 0 then return nil, T("it staggers its children") end
+    if not g then return nil, T("the group grows in a circle, a grid or by custom code") end
+    if gdata.useAnchorPerUnit then return nil, T("the group uses 'Group by Frame'") end
+    if (tonumber(gdata.stagger) or 0) ~= 0 then return nil, T("the group uses 'Stagger'") end
     local sort = gdata.sort or "none"
     local sortWhy
     if sort == "ascending" or sort == "descending" then
@@ -8520,7 +8527,8 @@ do
       if sp then return sp end
       sortWhy = why
     elseif sort ~= "none" then
-      return nil, T("it sorts its children by '%s' (the game sorts by the time left only: Ascending or Descending)"):format(tostring(sort))
+      return nil, T("the group sorts its children by '%s' (the game sorts by the time left only: Ascending or Descending)")
+        :format(tostring((Private.group_sort_types or {})[sort] or sort))
     end
     local gp, why = Dyn.PackPlan(gdata, g, grow)
     if not sortWhy then return gp, why end
@@ -8533,7 +8541,8 @@ do
   -- The children WeakAuras can load: one it never loads as things stand (Load tab 'Never', another class,
   -- a level or zone not met: WA.IsAuraLoaded nil) has no place in the group (no link in a packed chain,
   -- its spells left out of a sorted row). One on standby (false: 'In Combat', an encounter ...) stays: it
-  -- loads in combat, when the game's containers cannot be rebuilt. Re-planned after load scans
+  -- loads in combat, when the game's containers cannot be rebuilt; its link in a packed chain is shut, and its
+  -- spells are no candidates of a sorted row, until it loads (Dyn.GateLinks). Re-planned after load scans
   -- (Dyn.FlushLoads). Without the API (the tests' mocks) every child counts.
   function Dyn.Members(gdata)
     local ids, isLoaded = {}, WA.IsAuraLoaded
@@ -8543,14 +8552,22 @@ do
     return ids
   end
 
+  -- the group's 'Limit' as WeakAuras reads it (5 where none is saved, its default), math.huge without one
+  function Dyn.Limit(gdata)
+    return gdata.useLimit and (tonumber(gdata.limit) or 5) or math.huge
+  end
+
   function Dyn.PackPlan(gdata, g, grow)
-    if gdata.useLimit then return nil, T("it limits how many children it shows") end
     local ct = gdata.centerType or "LR"
-    if g.centred and ct ~= "LR" and ct ~= "RL" then return nil, T("it fills from the centre outwards") end
+    if g.centred and ct ~= "LR" and ct ~= "RL" then return nil, T("the group fills from the centre outwards") end
     local space = tonumber(gdata.space) or 0
-    if g.centred and space < 0 then return nil, T("its spacing is negative") end
+    if g.centred and space < 0 then return nil, T("the group's spacing is negative") end
     local ids = Dyn.Members(gdata)
-    if #ids == 0 then return nil, T("it has no loaded children") end
+    if #ids == 0 then return nil, T("the group has no loaded children") end
+    -- A limit the children that can load do not reach changes nothing. One below their number does: a row that closes its
+    -- gaps could show more than the limit, which the game cannot count across containers. Asked again as that number
+    -- changes (Dyn.FlushLoads) and as the group is edited (Dyn.Refresh).
+    if Dyn.Limit(gdata) < #ids then return nil, T("the group's 'Limit' is below the number of its children") end
     if g.centred and ct == "RL" then
       local rev = {}
       for i = #ids, 1, -1 do rev[#rev + 1] = ids[i] end
@@ -8582,7 +8599,8 @@ do
         -- background and foreground only order frame levels (every Progress Bar has a foreground)
         if Private.subRegionTypes[sub.type] and not HIDE_ON[sub.type] and sub.type ~= "subbackground"
            and sub.type ~= "subforeground" then
-          return nil, T("'%s' has a %s (a packed display keeps only texts, glows and borders)"):format(tostring(id), tostring(sub.type))
+          local decor = Engine.DECOR[sub.type]
+          return nil, T("'%s' has a %s (a packed display keeps only texts, glows and borders)"):format(tostring(id), decor and T(decor[1]) or tostring(sub.type))
         end
       end
       if g.centred then
@@ -8665,14 +8683,9 @@ do
   -- that point, at the offset measured now, and does not follow a child that moves when others hide (a
   -- target's displays go when the target does, the player's stay). Across the row it sits on the point too
   -- (st.refCross), and every host keeps its own offset from it. A group without a rect: on the child.
-  local function AnchorGroupPoint(st, gp, first, lo, hi)
-    local gl, gb, gw, gh = Rect(st.gregion)
-    local fr = FRAC[gp.selfPoint or ""]
-    if not (gl and fr) then return false end
-    local fl, fb, fw, fh = Rect(first)
-    local fe, ge = first:GetEffectiveScale(), st.gregion:GetEffectiveScale()
-    -- the group's point in the children's units (the chain measures in those)
-    local gx, gy = (gl + fr[1] * gw) * ge / fe, (gb + fr[2] * gh) * ge / fe
+  -- gx, gy: the group's point; fl, fb, fw, fh: the rect of the child the row starts with; lo, hi: the ends of a centred row
+  function Dyn.HangOnGroup(st, gx, gy, fl, fb, fw, fh, lo, hi)
+    local gp = st.gp
     local function At(f, point, x, y) f:SetPoint(point, st.gregion, gp.selfPoint, x - gx, y - gy) end
     local link = st.links[gp.ids[1]]
     if gp.centred then
@@ -8689,7 +8702,43 @@ do
     elseif gp.axis == "x" then At(link, "TOPRIGHT", fl + fw + 1, gy)
     elseif gp.sign > 0 then At(link, "BOTTOMLEFT", gx, fb - 1)
     else At(link, "TOPLEFT", gx, fb + fh + 1) end
+  end
+  local function AnchorGroupPoint(st, gp, first, lo, hi)
+    local gl, gb, gw, gh = Rect(st.gregion)
+    local fr = FRAC[gp.selfPoint or ""]
+    if not (gl and fr) then return false end
+    local fl, fb, fw, fh = Rect(first)
+    local fe, ge = first:GetEffectiveScale(), st.gregion:GetEffectiveScale()
+    -- the group's point in the children's units (the chain measures in those)
+    local gx, gy = (gl + fr[1] * gw) * ge / fe, (gb + fr[2] * gh) * ge / fe
+    Dyn.HangOnGroup(st, gx, gy, fl, fb, fw, fh, lo, hi)
     st.refCross = gp.axis == "x" and gy or gx
+    return true
+  end
+
+  -- Nothing of the group shown since the chain was made: its displays load in the next fight, or there was no target yet. The
+  -- chain hangs where WA's row will start, so the first fight finds it in place: WA's rows are plain arithmetic from the group's
+  -- own point (DynamicGroup.lua, growers), on which the first child hangs by the same point of its own, and a centred row by
+  -- its middle. Measured (AnchorStart) as soon as a child shows out of combat.
+  function Dyn.AnchorUnseen(st)
+    local gp = st.gp
+    local fr = FRAC[gp.selfPoint]
+    if not fr then return false end
+    local function Size(id)                             -- of WA's frame of it, else (none yet) its settings; its own offset
+      local r, d = RegionOf(id), WA.GetData(id) or {}
+      local w, h = tonumber(d.width) or 0, tonumber(d.height) or 0
+      if r then w, h = RegionSize(r) end
+      return w, h, tonumber(d.xOffset) or 0, tonumber(d.yOffset) or 0
+    end
+    local w, h, x, y = Size(gp.ids[1])
+    local lo, hi
+    if gp.centred then                                  -- each end as far from the middle as the other, but for this
+      local lw, lh, lx, ly = Size(gp.ids[#gp.ids])
+      if gp.axis == "x" then lo, hi = (0.5 - fr[1]) * w + x, (0.5 - fr[1]) * lw + lx
+      else lo, hi = (0.5 - fr[2]) * h + y, (0.5 - fr[2]) * lh + ly end
+    end
+    Dyn.HangOnGroup(st, 0, 0, x - fr[1] * w, y - fr[2] * h, w, h, lo, hi)
+    st.unseen = true
     return true
   end
 
@@ -8712,15 +8761,19 @@ do
         hi = hi and math.max(hi, a1) or a1
       end
     end
-    -- nothing shown (no target): the chain keeps the place it was given last time
-    if not first then return st.ref ~= nil end
-    st.ref = first
+    local link = st.links[gp.ids[1]]
+    -- nothing shown (no target): the chain keeps the place it was given last time; never shown: where it will start
+    if not first then
+      if st.ref ~= nil then return true end
+      link:ClearAllPoints()
+      return Dyn.AnchorUnseen(st)
+    end
+    st.ref, st.unseen = first, nil
     local fl, fb = Rect(first)
     -- the chain measures in the children's own units (a group anchored to a scaled frame scales them)
     local want = first:GetEffectiveScale() / st.gregion:GetEffectiveScale()
     if math.abs(st.root:GetScale() - want) > 0.0001 then st.root:SetScale(want) end
     local k = 1
-    local link = st.links[gp.ids[1]]
     link:ClearAllPoints()
     if AnchorGroupPoint(st, gp, first, lo, hi) then return true end
     st.refCross = nil
@@ -8765,8 +8818,56 @@ do
       for k2, v in pairs(extra or {}) do layout[k2] = v end
       c:SetAuraGroupLayout(key, layout); rec.ew, rec.eh = ew, eh
     end
-    c:SetAuraGroupEnabled(key, true)
+    if rec.on ~= false then c:SetAuraGroupEnabled(key, true) end       -- a shut link stays shut (Dyn.GateLink)
   end
+
+  -- A child's link is open while WeakAuras loads the child, else shut: 1 px, as without its aura, so a display on standby ('In
+  -- Encounter' out of one) leaves no gap while its aura is up. It opens as the child loads, also in a fight: the container takes
+  -- that from an addon as it takes a refresh (Dyn.UpdateUnit). Should the game refuse it, every link stays open from then on.
+  function Dyn.GateLink(st, id)
+    local rec, hrec = st.lg[id], st.hg[id]
+    local on = not WA.IsAuraLoaded or WA.IsAuraLoaded(id) == true or Dyn.linksOpen or false
+    if not rec or rec.on == on then return end
+    local ok = pcall(function()
+      st.links[id]:SetAuraGroupEnabled(KEY, on)
+      if hrec then st.half[st.gp.unitAt[id]]:SetAuraGroupEnabled(hrec.key, on) end
+    end)
+    if ok then
+      rec.on = on
+      if hrec then hrec.on = on end
+    else
+      Dyn.linksOpen = true
+    end
+  end
+  -- A row sorted by the time left likewise: it is one container over all the children's spells, so the ones of a child on standby
+  -- are left out of its candidates until the child loads. With none of them loaded WeakAuras hides the group: left as it is.
+  function Dyn.GateRow(st)
+    local gp, on, which = st.gp, {}, {}
+    for _, id in ipairs(gp.ids) do
+      if not WA.IsAuraLoaded or WA.IsAuraLoaded(id) == true or Dyn.linksOpen then
+        which[#which + 1] = id
+        for sid in pairs(gp.spells[id]) do on[sid] = true end
+      end
+    end
+    local key = table.concat(which, "\1")
+    if #which == 0 or st.rowOn == key then return end
+    local candidate = {}
+    for k, v in pairs(gp.candidate) do candidate[k] = v end
+    candidate.includeSpellIDs = on
+    local ok = pcall(function()
+      st.sortc:SetAuraGroupCandidateFilters(KEY, candidate)
+      if st.twinc then st.twinc:SetAuraGroupCandidateFilters(KEY .. "T", candidate) end
+      if st.animc and st.startOK then st.animc:SetAuraGroupCandidateFilters(KEY .. "S", candidate) end
+    end)
+    if ok then st.rowOn = key else Dyn.linksOpen = true end
+  end
+  function Dyn.GateLinks()
+    for _, st in pairs(states) do
+      if st.sortc and not st.err then Dyn.GateRow(st) end
+      for id in pairs(st.lg) do Dyn.GateLink(st, id) end
+    end
+  end
+  Engine.DynGateLinks = Dyn.GateLinks                   -- for the tests
 
   local function EnsureLink(st, id, k, plan, w, h)
     local gp = st.gp
@@ -8777,7 +8878,7 @@ do
     if not rec then
       local ok, err = MeasureGroup(link, KEY, plan, ew, eh)
       if not ok then return false, err end
-      st.lg[id] = { filter = plan.filterString, pkey = plan.key, ew = ew, eh = eh }
+      st.lg[id] = { filter = plan.filterString, pkey = plan.key, ew = ew, eh = eh, on = true }
       rec = st.lg[id]
     else
       SyncMeasure(link, KEY, rec, plan, ew, eh)
@@ -8794,13 +8895,15 @@ do
       if not hrec then
         local ok, err = MeasureGroup(hc, key, plan, hw, hh)
         if not ok then return false, err end
-        st.hg[id] = { filter = plan.filterString, pkey = plan.key, ew = hw, eh = hh }
+        st.hg[id] = { key = key, filter = plan.filterString, pkey = plan.key, ew = hw, eh = hh, on = rec.on }
+        if not rec.on then hc:SetAuraGroupEnabled(key, false) end
       else
         SyncMeasure(hc, key, hrec, plan, hw, hh)
       end
       if st.hunit[j] ~= plan.unit then hc:SetUnit(plan.unit); st.hunit[j] = plan.unit end
       pcall(hc.UpdateAllAuras, hc)
     end
+    Dyn.GateLink(st, id)
     return true
   end
 
@@ -8868,6 +8971,12 @@ do
     elseif rl and fl and region:IsShown() and st.ref:IsShown() and not st.refCross then
       cross = gp.axis == "x" and ((rb + rh) - (fb + fh)) or (rl - fl)
       att.dynCross = cross
+    elseif st.refCross or st.unseen then
+      -- hidden: WA hangs it by the group's point too (with its own offset), so it follows from its size, which may be another one
+      -- than when it was last seen
+      local fr, cd = FRAC[gp.selfPoint], WA.GetData(id) or {}
+      if gp.axis == "x" then cross = (1 - fr[2]) * h + (tonumber(cd.yOffset) or 0)
+      else cross = -fr[1] * w + (tonumber(cd.xOffset) or 0) end
     else
       cross = att.dynCross
     end
@@ -8909,16 +9018,19 @@ do
     if not any then return true end
     att.rebasedPts = att.rebasedPts or setmetatable({}, { __mode = "k" })
     local gl, gb = Rect(region)
+    -- places within the display, so a hidden one's are read as well (it may be another size than when it was last seen), but
+    -- not while it is zoomed (the end of a WA animation): as worked out last time then
+    local rest = region:IsShown() or ((tonumber(region.scalex) or 1) == 1 and (tonumber(region.scaley) or 1) == 1)
     local out = {}
     for i, p in ipairs(pts) do
       if not out then break end
       if OnWA(att, region, p[2]) then
         local l, b, w, h = Rect(p[2])
-        if gl and l and region:IsShown() then
+        if gl and l and (rest or not att.rebasedPts[obj]) then
           local fr = FRAC[tostring(p[3] or p[1]):upper()] or FRAC.CENTER
           out[i] = { p[1], att.host, "BOTTOMLEFT", l - gl + fr[1] * w + (p[4] or 0), b - gb + fr[2] * h + (p[5] or 0) }
         else
-          out = nil                                    -- not laid out (hidden): as worked out last time
+          out = nil                                    -- not laid out: as worked out last time
         end
       else
         out[i] = p
@@ -8970,12 +9082,12 @@ do
   -- a group's status lines from its children), and a child whose packing changed applies again, on the
   -- new chain or back in its own place.
   local function Requeue(gdata)
-    if queued[gdata.id] then return end
-    queued[gdata.id] = true
-    local ids = {}
+    local gid, ids = gdata.id, {}
+    if queued[gid] then return end
     for _, id in ipairs(gdata.controlledChildren or {}) do ids[#ids + 1] = id end
-    C_Timer.After(0, function()
-      queued[gdata.id] = nil
+    local function run()
+      if queued[gid] ~= run then return end                -- done already (Dyn.RunQueued)
+      queued[gid] = nil
       for _, id in ipairs(ids) do
         local r, cd = RegionOf(id), WA.GetData(id)
         if r and cd and attachments[r] then
@@ -8983,11 +9095,20 @@ do
           if not ok then Dyn.Schedule(r) end
         end
       end
-    end)
+    end
+    queued[gid] = run
+    C_Timer.After(0, run)
+  end
+  -- The queued ones now: a child left on a chain its group has given up is drawn beside the new one until then, and as a
+  -- fight starts the next frame is too late, so for that whole fight (Engine.RunStandby).
+  function Dyn.RunQueued()
+    local runs = {}
+    for _, run in pairs(queued) do runs[#runs + 1] = run end
+    for _, run in ipairs(runs) do run() end
   end
 
   -- The signature of a group's plan; one that is not packed with what its children's copies hang on (Group by
-  -- Frame: unit frames or nameplates, Engine.CopyLayout), which one reason ("it anchors per unit") does not tell.
+  -- Frame: unit frames or nameplates, Engine.CopyLayout), which one reason ("the group uses 'Group by Frame'") does not tell.
   local function PlanSig(gdata, gp, why)
     if gp then return gp.sig end
     return "-" .. tostring(why) .. (gdata.useAnchorPerUnit and ("/" .. tostring(gdata.anchorPerUnit)) or "")
@@ -9045,8 +9166,10 @@ do
       -- copies show and hide with their display's load, the next frame (plain SetShown, also in combat):
       -- one pass however many scans came in this one
       Engine.QueueGate()
+      Dyn.GateLinks()                      -- their places in packed and sorted rows open and shut with them, at once
       Dyn.FlushLoads()
       Engine.LoadSounds()                  -- sounds now (at once, also in combat)
+      Engine.PrepareStandby()              -- the frames of what may load in the next fight
     end)
   end
 
@@ -9073,6 +9196,35 @@ do
     end
     return T("While packed, its texts other than %p/%s and the static texts the engine draws are hidden.")
   end
+  -- Where WeakAuras lays the group out and its 'Limit' is below the number of its children: the limit, and whether it surely
+  -- leaves this display no place. WeakAuras counts a child the game draws as shown whether its aura is there or not, so as many of
+  -- them before this one take every place: the ones WeakAuras loads now (for a display on standby also the others on standby),
+  -- that watch you or the unit this one watches, and that no other trigger hides. Only in the children's own order: every other
+  -- 'Sort' goes by times, which these children do not have, or by custom code. By frame the limit counts for each frame, so only
+  -- the children on this display's unit count. Custom growth reads no limit.
+  function Dyn.LimitBites(gdata, data)
+    local limit, own = Dyn.Limit(gdata), data.uid and decided[data.uid] or nil
+    if gdata.grow == "CUSTOM" or (gdata.useAnchorPerUnit and not own) then return nil end
+    local function Loaded(id) return not WA.IsAuraLoaded or WA.IsAuraLoaded(id) == true end
+    local n, before, passed = 0, 0, false
+    for _, id in ipairs(Dyn.Members(gdata)) do
+      local cd = WA.GetData(id)
+      local p = cd and cd.uid and decided[cd.uid] or nil
+      local same = p and own and p.unit == own.unit
+      passed = passed or id == data.id
+      if same or id == data.id or not gdata.useAnchorPerUnit then
+        n = n + 1
+        if not passed and p and (same or p.unit == "player") and (p.gates or 0) == 0 and (Loaded(id) or not Loaded(data.id)) then
+          before = before + 1
+        end
+      end
+    end
+    if n <= limit then return nil end
+    return limit, before >= limit and (gdata.sort or "none") == "none"
+  end
+
+  -- The line on the display's Dynamic Group, nil where there is nothing to say; whether the group leaves the display no place at
+  -- all (its 'Limit'), so that nothing of it is ever seen; and that in short.
   function Dyn.Note(data)
     local gdata = ParentOf(data)
     if not gdata then return nil end
@@ -9084,7 +9236,7 @@ do
     end
     local gp, why = Dyn.Plan(gdata)
     if gp and gp.sorted then
-      local s = T("|cff33ff99Dynamic Group:|r sorted by the time left by the game (%s first), in combat too: the group is drawn as one row of its auras in the look of '%s' (%s). This display itself is not drawn while it is in the row."):format(
+      local s = T("|cff33ff99Dynamic Group:|r sorted by the time left by the game (%s first), in combat too: the group is drawn as one row of its auras in the look of '%s' (%s). The row shows its aura; the display itself stays hidden."):format(
         gp.dir == "descending" and T("the most time left") or T("the least time left"), tostring(gp.tpl),
         gp.kind == "aurabar" and ((#Engine.BarBorderSpecs(WA.GetData(gp.tpl) or {}) > 0
             and T("its border on every frame; texts other than %p/%s/%n and the static texts the engine draws are hidden"))
@@ -9100,15 +9252,40 @@ do
         s = s .. " " .. T("Its %p text is drawn on a second row of the same auras, sorted the same way on top of the first, in its own format and colour.")
       end
       for _, n in ipairs(gp.notes or {}) do s = s .. " " .. T("Not drawn: %s."):format(n) end
+      -- the row hangs under the group, not under this display, so what hides or fades the display does not reach it
+      if own and ((own.gates or 0) > 0 or (tonumber(data.alpha) or 1) < 1 or data.foreverEngineRange or data.foreverPowerHide) then
+        s = s .. " " .. T("The row shows its aura while any child of the group may show: this display's own other triggers, alpha, range and resource options do not hide it there. Give all children the same ones.")
+      end
       return s
     end
-    if gp and gp.sortWhy then
-      return T("|cffff9933Dynamic Group:|r not sorted by the time left, because %s; packed by the game in the children's order instead, so it leaves no gap while its aura is absent, in combat too. %s"):format(tostring(gp.sortWhy), Dyn.PackedHidden(data))
-    end
     if gp then
-      return T("|cff33ff99Dynamic Group:|r packed by the game, so it leaves no gap while its aura is absent, in combat too. %s"):format(Dyn.PackedHidden(data))
+      local s
+      if gp.sortWhy then
+        s = T("|cffff9933Dynamic Group:|r not sorted by the time left, because %s; packed by the game in the children's order instead, so it leaves no gap while its aura is absent, in combat too. %s"):format(tostring(gp.sortWhy), Dyn.PackedHidden(data))
+      else
+        s = T("|cff33ff99Dynamic Group:|r packed by the game, so it leaves no gap while its aura is absent, in combat too. %s"):format(Dyn.PackedHidden(data))
+      end
+      if own and (own.gates or 0) > 0 then s = s .. " " .. T("While its other trigger(s) hide it, its place stays open as long as its aura is up.") end
+      return s
     end
-    return T("|cffff9933Dynamic Group:|r keeps its place while its aura is absent, because %s."):format(tostring(why))
+    -- WeakAuras lays the group out: a 'Limit' that bites comes first, then the place this display keeps
+    local limit, none = Dyn.LimitBites(gdata, data)
+    if limit and (own or none) then
+      local s = T("%sDynamic Group:|r its 'Limit' is %s, and WeakAuras counts every child the game draws as shown, whether its aura is there or not. So the first %s that may show take all the places, and the others get none even while their aura is up.")
+        :format(none and "|cffff4444" or "|cffff9933", tostring(limit), tostring(limit))
+      if gdata.sort == "ascending" or gdata.sort == "descending" then
+        -- asked for already, and not to be had: why not
+        s = s .. " " .. T("Untick 'Limit'. The game does not sort this group by the time left, where the limit would count the auras that are there, because %s."):format(tostring(why))
+      elseif GROW[gdata.grow or "DOWN"] and not gdata.useAnchorPerUnit and (tonumber(gdata.stagger) or 0) == 0 then
+        s = s .. " " .. T("Untick 'Limit', or pick 'Sort: Ascending' or 'Descending', where the limit counts the auras that are there (for alike Icons or Progress Bars on one unit).")
+      else
+        s = s .. " " .. T("Untick 'Limit'.")
+      end
+      return s, none, none and T("its Dynamic Group's 'Limit' of %s leaves no place for it"):format(tostring(limit)) or nil
+    end
+    -- a display WeakAuras draws itself keeps no place while it is hidden, and one on Show On: Always is always drawn
+    if not own or own.mode == "always" then return nil end
+    return T("|cffff9933Dynamic Group:|r this display keeps its place in the group also while nothing of it is drawn, because %s."):format(tostring(why))
   end
 
   -- For the signature: a child re-applies when its group's packing changes.
@@ -9224,11 +9401,11 @@ do
 
   function Dyn.SortPlan(gdata, g, grow)
     local space = tonumber(gdata.space) or 0
-    if space < 0 then return nil, T("its spacing is negative") end
+    if space < 0 then return nil, T("the group's spacing is negative") end
     local ids = Dyn.Members(gdata)
-    if #ids == 0 then return nil, T("it has no loaded children") end
+    if #ids == 0 then return nil, T("the group has no loaded children") end
     local tplLook, unit, filterString, otherKey, w, h, first, kind, borderLooks, manualIcon
-    local union, unionList = {}, {}
+    local union, unionList, spells = {}, {}, {}          -- spells: each child's own (Dyn.GateRow)
     -- the frames show more than one spell's name, or icon (Engine.DrawPlainSubs)
     local rowSpell, rowIcon, manySpells, manyIcons = nil, nil, false, false
     for _, id in ipairs(ids) do
@@ -9270,7 +9447,8 @@ do
       elseif p.unit ~= unit or p.filterString ~= filterString or other ~= otherKey then
         return nil, T("'%s' watches another unit or kind of aura than '%s'"):format(tostring(id), tostring(ids[1]))
       end
-      for sid in pairs(p.candidate and p.candidate.includeSpellIDs or {}) do
+      spells[id] = p.candidate and p.candidate.includeSpellIDs or {}
+      for sid in pairs(spells[id]) do
         if not union[sid] then union[sid] = true; unionList[#unionList + 1] = sid end
       end
       -- the one spell the child tracks, by its name (Name(s) stands for all of a spell's ranks, and keeps a typed or
@@ -9371,7 +9549,7 @@ do
     if start then sig = sig .. "|S" .. start.x end
     return { sorted = true, dir = gdata.sort, grow = grow, axis = g.axis, sign = g.sign, centred = g.centred,
              kind = kind, geo = geo,
-             ids = ids, tpl = ids[1], unit = unit, filterString = filterString, candidate = candidate,
+             ids = ids, tpl = ids[1], unit = unit, filterString = filterString, candidate = candidate, spells = spells,
              w = w0, h = h0, space = space, limit = limit, selfPoint = gdata.selfPoint or "CENTER",
              glow = glow, time = time, notes = notes, start = start, startWhy = startWhy, twin = twin,
              manySpells = manySpells, manyIcons = manyIcons, sig = sig }
@@ -9715,6 +9893,7 @@ do
       end,
     })
     st.rowBuilt = true                                     -- frames from here on come in later batches
+    st.rowOn = table.concat(gp.ids, "\1")                  -- made with every child's spells (Dyn.GateRow)
     if not ok then
       if st.animc then Retire(st) end                      -- no copy row without its row
       st.err = tostring(err)
@@ -9868,6 +10047,7 @@ do
       Dyn.Release(att, region)
       return false
     end
+    Dyn.GateRow(st)
     -- not styled yet when the first child has not been laid out: tried again when WA shows it (tries while the
     -- display is hidden do not count, as in Dyn.Place)
     if StyleSorted(st, gp) then att.dynRetry = nil else att.dynRetry = ((region:IsVisible() and att.dynRetry) or 0) + 1 end
@@ -9927,6 +10107,10 @@ do
     -- while the display is shown go on counting, so one that never finds a place (a text on a frame WA does not lay
     -- out) stops after a few; while it is hidden they do not count, so it is placed once WA shows it.
     if not placed then att.dynRetry = ((region:IsVisible() and tries) or 0) + 1 end
+    -- one WA never showed whose own frames cannot be read: all of it stays on WA's place until it shows, not a part of it
+    if not placed and not att.dynCross and not region:IsShown() then Dyn.Release(att, region); return false end
+    -- worked out, not measured (Dyn.AnchorUnseen): placed once more as WA shows it (Engine.OnLayout; in a fight, after it)
+    if st.unseen and not att.dynRetry then att.dynRetry = 1 end
     HideWASubs(att, region, data)
     return true
   end
@@ -11095,11 +11279,67 @@ FlushReadds = function()
   end
 end
 
+-- WeakAuras makes a display's frame as the display first loads, and the engine can set it up only out of combat. One that its Load
+-- tab first lets in while a fight runs ('Secret Restrictions Active', 'In Encounter' where the fight began before the encounter, a
+-- group that changes ...) came too late: its own icon stood there for that whole fight, whether the aura was there or not. So the
+-- frames of the engine-driven displays on standby (WeakAuras does not load them now, but could: IsAuraLoaded false) are made out of
+-- combat, as WeakAuras makes them, and go to the engine from there (Engine.Sync). They stay hidden: WeakAuras shows a display only
+-- as it loads. Nothing for a display that cannot load (nil), nor while the options are open or WeakAuras is paused, which ends with
+-- a load scan. The list is made afresh each time, so one deleted, renamed or changed meanwhile needs no care; each verdict is tried
+-- once (standbyTried: uid -> the plan), so one whose frame fails is said once. A few at a time: ten, or fewer when they take long
+-- (a group trigger's has a copy per member).
+Engine.standbyTried = setmetatable({}, { __mode = "v" })
+function Engine.RunStandby(last)
+  if InPreview() or not (WA.IsAuraLoaded and Private.EnsureRegion and Private.GetDataByUID) then return end
+  if not Engine.IsSafe() then Engine.standbyDirty = true; return end
+  Engine.standbyDirty = nil
+  local todo = {}
+  for uid, plan in pairs(decided) do
+    local data = plan and Engine.standbyTried[uid] ~= plan and Private.GetDataByUID(uid)
+    local r = data and Private.regions[data.id]
+    if data and WA.IsAuraLoaded(data.id) == false and not (r and r.region) then todo[#todo + 1] = uid end
+  end
+  local most, ms, t0 = last and 40 or 10, last and 50 or 5, debugprofilestop and debugprofilestop()
+  for i, uid in ipairs(todo) do
+    if i > most or (t0 and debugprofilestop() - t0 > ms) then
+      if last then Engine.standbyDirty = true else Engine.PrepareStandby() end
+      break
+    end
+    Engine.standbyTried[uid] = decided[uid]
+    xpcall(function()
+      local data = Private.GetDataByUID(uid)
+      local region = data and Private.EnsureRegion(data.id)
+      -- and its place under its Dynamic Group, which WeakAuras would give it as it shows: the frame changes its parent then
+      local group = region and data.parent and WA.GetRegion(data.parent)
+      if group and group.AddChild then group:AddChild(data.id) end
+    end, Private.GetErrorHandlerUid(uid, "ForeverEngine standby"))
+  end
+  Dyn.RunQueued()                           -- a group these frames, or the fight's own scan, planned anew: its other children
+end
+
+-- Asked for after every load scan and as a fight ends (Engine.Flush): the next frame, the first time two seconds after the login's
+-- scan, which has enough to do. As a fight starts, before the lockdown (PLAYER_REGEN_DISABLED; the scan as WeakAuras shuts its
+-- options then), what is still missing is made at once, as much as fits: the next frame is too late. During the fight it waits
+-- (standbyDirty).
+function Engine.PrepareStandby()
+  if UnitAffectingCombat and UnitAffectingCombat("player") then Guard("standby", Engine.RunStandby, true); return end
+  if Engine.standbyQueued then return end
+  Engine.standbyQueued = true
+  C_Timer.After(Engine.standbyRan and 0 or 2, function()
+    Engine.standbyQueued = nil
+    if WA.IsLoginFinished and not WA.IsLoginFinished() then Engine.PrepareStandby(); return end
+    Engine.standbyRan = true
+    Guard("standby", Engine.RunStandby)
+  end)
+end
+
 function Engine.Flush()
   if not Engine.IsSafe() then return end
   if Dyn.loadsDirty then Dyn.FlushLoads() end      -- load changes seen while auras were secret
+  if Dyn.linksOpen then Dyn.GateLinks() end        -- links the game would not open in the fight (Dyn.GateLink)
   for region in pairs(pending) do pending[region] = nil; Apply(region) end
   FlushReadds()
+  if Engine.standbyDirty then Engine.PrepareStandby() end
 end
 
 local function ScheduleAll()
@@ -11671,7 +11911,7 @@ end
 local REFRESH = { PLAYER_TARGET_CHANGED = "target", PLAYER_FOCUS_CHANGED = "focus", UNIT_PET = "pet" }
 local ev = CreateFrame("Frame")
 Private.frames["ForeverEngine Events"] = ev
-Engine.RegisterEvents(ev, { "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
+Engine.RegisterEvents(ev, { "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
                             "GROUP_ROSTER_UPDATE", "UNIT_FLAGS", "UNIT_CONNECTION", "PLAYER_ALIVE", "PLAYER_UNGHOST",
                             "PARTY_MEMBER_ENABLE", "PARTY_MEMBER_DISABLE", "UNIT_PHASE",
                             "SPELLS_CHANGED", "LEARNED_SPELL_IN_SKILL_LINE", "PLAYER_LEVEL_UP", "UI_SCALE_CHANGED",
@@ -11687,6 +11927,10 @@ ev:SetScript("OnEvent", function(_, event, arg1)
   end
   if event == "UNIT_AURA" then
     LearnFromUnit(arg1)      -- plain data out of combat; a no-op while auras are secret
+    return
+  end
+  if event == "PLAYER_REGEN_DISABLED" then
+    Guard("standby", Engine.RunStandby, true)   -- before the lockdown: the last moment for displays that first load in this fight
     return
   end
   if event == "ADDON_RESTRICTION_STATE_CHANGED" then
