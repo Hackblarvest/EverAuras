@@ -11124,11 +11124,13 @@ do
     Engine.soundsTurn = turn
     C_Timer.After(2, function() if Engine.soundsTurn == turn then Return() end end)      -- (not after another one since)
   end
-  -- An encounter that is about to start refuses them from the next moment on (its restriction is 'Activating'): no waiting then.
+  -- An encounter that is about to start refuses them from the next moment on (its restriction is 'Activating'): no waiting then, nor for
+  -- what a cast of yours has just taken away.
   function Engine.SoundsNow(kind, state)
-    if not Engine.soundsAway then return end
     local kinds, states = Enum and Enum.AddOnRestrictionType, Enum and Enum.AddOnRestrictionState
-    if kinds and states and kind == kinds.Encounter and state == states.Activating then Return() end
+    if not (kinds and states and kind == kinds.Encounter and state == states.Activating) then return end
+    Engine.BackNow()
+    if Engine.soundsAway then Return() end
   end
 
   -- The spells a display's sounds are registered for: their ids and their names (lower case), as the spell you cast may have
@@ -11192,6 +11194,16 @@ do
       end
     end
     if left then C_Timer.After(left, function() Back(att, held) end) else att.soundHeld = nil end
+  end
+  -- What casts of yours have taken away comes back at once: all of it, or what is registered on one unit (tok).
+  function Engine.BackNow(tok)
+    for _, att in pairs(attachments) do
+      local held = att.soundHeld
+      if held then
+        for i in pairs(held) do if not tok or att.soundReg.tok[i] == tok then held[i] = 0 end end
+        Back(att, held)
+      end
+    end
   end
   local function Hold(att, to, safe)
     local reg, held, any = att.soundReg, att.soundHeld or {}, false
