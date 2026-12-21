@@ -90,6 +90,7 @@ C.FEATURES = {
   { name = "Sounds on aura gain and loss", items = {
       "f:C_UnitAuras.AddAuraSound", "f:C_UnitAuras.RemoveAuraSound", "v:Enum.UnitAuraSoundTrigger.Added",
       "v:Enum.UnitAuraSoundTrigger.Removed", "f:C_RestrictedActions.GetAddOnRestrictionState",
+      "e:UNIT_SPELLCAST_SENT", "e:UNIT_SPELLCAST_SUCCEEDED", "e:PLAYER_LEAVING_WORLD", "e:LOADING_SCREEN_ENABLED", "e:LOADING_SCREEN_DISABLED",
       "v:Enum.AddOnRestrictionState.Inactive", "e:ADDON_RESTRICTION_STATE_CHANGED" } },
   { name = "Range gate", items = {
       "f:C_Spell.IsSpellInRange", "f:C_Spell.GetSpellIDForSpellIdentifier", "f:C_Spell.SpellHasRange",
