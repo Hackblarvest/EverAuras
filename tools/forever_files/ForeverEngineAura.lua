@@ -290,6 +290,56 @@ local function RefreshSpellbook()
   spellbookMap = map
 end
 
+-- A patch can give a spell's aura a spell of its own: from 1.60.2 on, Sunder Armor and Expose Armor leave no debuff of their
+-- own on the target, but both 'Sundered Armor', one spell per rank. The spell you cast -> the aura it leaves there: a display
+-- set to the one finds the other too. A client from before the patch does not have the new spell (the game has no name for
+-- it), and nothing is added there.
+Engine.MOVED_AURAS = {
+  [7386] = 1334485, [7405] = 1334484, [8380] = 1334483, [11596] = 1334482, [11597] = 1334481,   -- Sunder Armor, rank 1 to 5
+  [8647] = 1334485, [8649] = 1334484, [8650] = 1334483, [11197] = 1334482, [11198] = 1334481,   -- Expose Armor, rank 1 to 5
+}
+
+-- Those this client has: { ids = { [old id] = new id }, names = { [old name, lower case] = { [new id] = its name } } }, or nil
+-- when it has none (asked again with the next spellbook).
+function Engine.MovedAuras()
+  local m = Engine.moved
+  if not m or (not m.any and m.gen ~= spellbookGen) then
+    m = { gen = spellbookGen, ids = {}, names = {} }
+    Engine.moved = m
+    local function name(id)
+      local ok, nm = pcall(C_Spell.GetSpellName, id)
+      return ok and not issecretvalue(nm) and type(nm) == "string" and nm ~= "" and nm or nil
+    end
+    for old, new in pairs(C_Spell and C_Spell.GetSpellName and Engine.MOVED_AURAS or {}) do
+      local now, was = name(new), name(old)
+      if now then
+        m.any = true
+        m.ids[old] = new
+        if was then
+          was = was:lower()
+          m.names[was] = m.names[was] or {}
+          m.names[was][new] = now
+        end
+      end
+    end
+  end
+  return m.any and m or nil
+end
+
+-- The same for a trigger WeakAuras reads itself: its lists of names and of spell ids (BuffTrigger2.lua), the new ones last.
+function Engine.AddMovedAuras(names, spellIds)
+  local moved = Engine.MovedAuras()
+  if not moved then return end
+  local function add(list, v)
+    for _, there in ipairs(list) do if there == v then return end end
+    if v ~= nil then list[#list + 1] = v end
+  end
+  for i = 1, #(names or {}) do
+    for _, now in pairs(moved.names[tostring(names[i]):lower()] or {}) do add(names, now) end
+  end
+  for i = 1, #(spellIds or {}) do add(spellIds, moved.ids[spellIds[i]]) end
+end
+
 -- Adds every id an aura-name entry stands for into `into`.
 -- Returns found (anything at all), seen (at least one id came from a real aura sighting).
 local ResolveAuraName
@@ -325,6 +375,12 @@ ResolveAuraName = function(entry, into, nameMode)
     if id and not issecretvalue(id) and not (C_Spell.IsSpellPassive and C_Spell.IsSpellPassive(id)) then
       into[id] = true; found = true
     end
+  end
+  local moved = Engine.MovedAuras()
+  moved = moved and moved.names[key]
+  if moved then
+    for id in pairs(moved) do into[id] = true end
+    found, seen = true, true                                  -- the aura's own ids: it need not be seen first
   end
   return found, seen
 end
@@ -1190,9 +1246,13 @@ local function AnalyseAuraTrigger(t, no, data)
   local ids, sorted = {}, {}
   local byName, unresolved = false, {}
   if t.useExactSpellId then
+    local moved = Engine.MovedAuras()
     for _, s in ipairs(t.auraspellids or {}) do
       local n = tonumber(s)
-      if n then ids[n] = true end
+      if n then
+        ids[n] = true
+        if moved and moved.ids[n] then ids[moved.ids[n]] = true end
+      end
     end
   end
   local unseen = {}
@@ -5682,6 +5742,7 @@ end
 -- Trigger side. Called from BuffTrigger.Add with the record that is about to be stored, so the
 -- trigger and the region can never disagree about whether a display is engine-driven.
 function Engine.PrepareTriggerInfo(info, trigger, data)
+  Engine.AddMovedAuras(info.auranames, info.auraspellids)
   local plan = Engine.Classify(data)
   decided[data.uid] = plan or false
   if data.uid then Engine.allLayouts[data.uid] = Engine.AllLayout(data) end   -- what the verdict hangs on (Engine.Sync)
