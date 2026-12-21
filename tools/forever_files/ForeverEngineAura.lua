@@ -2344,8 +2344,9 @@ do
 
   -- In a fight the game takes sounds too: the /fdsnd probe (2026-10-22, three clients) had every registration
   -- taken in combat (the lockdown, auras secret, the Combat restriction on), in an instance (Map) and at each
-  -- moment a fight starts or ends, with no ADDON_ACTION_BLOCKED. An encounter's, a Challenge Mode's and a PvP
-  -- match's restrictions were not probed. So outside Engine.SoundSafe one registration of the display's first
+  -- moment a fight starts or ends, with no ADDON_ACTION_BLOCKED; so does a running PvP match. An encounter's
+  -- restriction refuses new ones (no id, no error) from the moment it is active to its end; those registered
+  -- before stay. A Challenge Mode's was not probed. So outside Engine.SoundSafe one registration of the display's first
   -- sound and spell, on the first of its members who is there, tells whether the game takes them now: made
   -- before the display's old sounds go, and removed at once (in the same frame: it never plays). On 'stacks
   -- increased' where the game has it, so it is never the same as one of the display's own (Added / Removed).
@@ -10782,8 +10783,8 @@ end
 
 -- Registers a display's sounds with the game (SoundRoutes), on its unit or, for a group trigger, on each
 -- member's token (Engine.GroupSounds): at once, also in combat. Outside Engine.SoundSafe the game is asked first
--- (Engine.SoundTaken), before the old sounds go: should it refuse (under a fight's restriction the probe did not
--- try), the display keeps what it has and waits (soundSig nil: Engine.RetrySounds), except what has to go
+-- (Engine.SoundTaken), before the old sounds go: should it refuse (as it does in a boss fight), the display
+-- keeps what it has and waits (soundSig nil: Engine.RetrySounds), except what has to go
 -- (RemoveAuraSound is not restricted). WeakAuras plays nothing of a display it does not load (its Load tab), so
 -- neither does the game: the sounds are removed and registered again when it loads (Engine.LoadSounds), except
 -- for a display loaded only in a fight that has loaded before (Engine.FightLoad; not one only set up for its first
@@ -11094,29 +11095,40 @@ do
   end
 
   -- A loading screen: the game removes your auras and adds them again. Its sounds wait until two seconds after it; what EverAuras
-  -- watches itself is looked at then, and one that did not come back is gone.
+  -- watches itself is looked at then, and one that did not come back is gone. Those the game would not take back (in a boss
+  -- fight) stay where they are.
   function Engine.SoundsAway()
     Engine.soundsTurn = nil                                       -- (the return after the one before: too soon now)
     if Engine.soundsAway then return end
     Engine.soundsAway = true
+    local takes = Engine.SoundSafe() or nil                       -- nil: not asked yet
     for _, att in pairs(attachments) do
       if #(att.soundIDs or {}) > 0 then
-        local routed = att.soundRouted
-        ClearSounds(att)
-        att.soundRouted = routed
+        if takes == nil and att.soundReg then takes = Engine.SoundTaken(unpack(att.soundReg.ask)) end
+        if takes then
+          local routed = att.soundRouted
+          ClearSounds(att)
+          att.soundRouted = routed
+        end
       end
     end
+  end
+  local function Return()
+    Engine.soundsTurn, Engine.soundsAway = nil, nil
+    Engine.TurnSounds()
+    Engine.RetrySounds()
+    Engine.WatchSounds()
   end
   function Engine.SoundsBack()
     local turn = {}
     Engine.soundsTurn = turn
-    C_Timer.After(2, function()
-      if Engine.soundsTurn ~= turn then return end                -- (another one since)
-      Engine.soundsAway = nil
-      Engine.TurnSounds()
-      Engine.RetrySounds()
-      Engine.WatchSounds()
-    end)
+    C_Timer.After(2, function() if Engine.soundsTurn == turn then Return() end end)      -- (not after another one since)
+  end
+  -- An encounter that is about to start refuses them from the next moment on (its restriction is 'Activating'): no waiting then.
+  function Engine.SoundsNow(kind, state)
+    if not Engine.soundsAway then return end
+    local kinds, states = Enum and Enum.AddOnRestrictionType, Enum and Enum.AddOnRestrictionState
+    if kinds and states and kind == kinds.Encounter and state == states.Activating then Return() end
   end
 
   -- The spells a display's sounds are registered for: their ids and their names (lower case), as the spell you cast may have
@@ -11138,8 +11150,21 @@ do
   -- You or your pet have cast a spell, which the game says just before the auras it puts on. Where it renews an aura, the game would
   -- play the sound for one that is gone: that registration is taken away for a second. So is the one for a gained aura where the
   -- unit is seen to have it already (out of fights). to: the name of whom you cast it on, nil when that is not known. In a fight the
-  -- members of a group keep theirs unless it is known who was meant, and nothing is taken away that the game would not take back.
-  local HOLD = 1
+  -- members of a group keep theirs unless it is known who was meant. Nothing is taken away that the game would not take back: in a
+  -- boss fight the sound file itself is muted for half a second instead (not for a group's members, one of whom may lose his).
+  local HOLD, HUSH = 1, 0.5
+  local hushed = {}                                               -- file -> when it may be heard again
+  local function Hush(file)
+    if not (MuteSoundFile and UnmuteSoundFile and pcall(MuteSoundFile, file)) then return end
+    hushed[file] = GetTime() + HUSH
+    C_Timer.After(HUSH, function()
+      if hushed[file] and GetTime() >= hushed[file] - 0.05 then hushed[file] = nil; pcall(UnmuteSoundFile, file) end
+    end)
+  end
+  -- The game keeps a file muted over a /reload: none may be left so.
+  function Engine.Unhush()
+    for file in pairs(hushed) do hushed[file] = nil; pcall(UnmuteSoundFile, file) end
+  end
   local function Meant(unit, to)
     if not to then return true end
     local name = UnitName(unit)
@@ -11182,7 +11207,10 @@ do
       end
       if go then
         if not held[i] then
-          if not any and not safe and not next(held) and not Engine.SoundTaken(unpack(reg.ask)) then return end
+          if not any and not safe and not next(held) and not Engine.SoundTaken(unpack(reg.ask)) then
+            if not att.want.group then Hush(w.src.soundFileName or w.src.soundFileID) end
+            return
+          end
           pcall(C_UnitAuras.RemoveAuraSound, sid)
         end
         held[i], any = GetTime() + HOLD, true
@@ -15166,6 +15194,7 @@ Engine.RegisterEvents(learnEv, { "UNIT_AURA", "PLAYER_REGEN_ENABLED", "PLAYER_TA
                                  "NAME_PLATE_UNIT_ADDED", "GROUP_ROSTER_UPDATE", "PLAYER_LOGOUT" })
 learnEv:SetScript("OnEvent", function(_, event, unit)
   if event == "PLAYER_LOGOUT" then
+    Engine.Unhush()
     -- keep our aura sound ids, so the next session can tell whether the game kept them (CheckStaleSounds)
     local sv = SV()
     if sv then
@@ -15329,6 +15358,7 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     -- fired before a restriction becomes active and after it has ended: sounds the game refused under it
     -- (Engine.SoundTaken), a frame later, once per frame; and who plays those of the displays on you, at once and then too
     Guard("sounds", Engine.TurnSounds)
+    Guard("sounds", Engine.SoundsNow, arg1, arg2)
     if not Engine.soundRetryQueued then
       Engine.soundRetryQueued = true
       C_Timer.After(0, function() Engine.soundRetryQueued = nil; pcall(Engine.TurnSounds); pcall(Engine.RetrySounds) end)
