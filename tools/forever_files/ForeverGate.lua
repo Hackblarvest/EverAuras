@@ -92,8 +92,8 @@ end
 
 ---------------------------------------------------------------------------- the two sides of an Always icon
 -- 'Show On: Always' with one alpha without the aura (WeakAuras' own, which it goes on setting) and another with it (Engine.ApplySides). The region has the
--- brighter one, through the same gates, and each side is dimmed by a plain frame of its own in it: off holds WeakAuras' icon and sub-elements, on what the
--- game draws. now(base): the alpha of the side with the aura while WeakAuras asks for base.
+-- brighter one, through the same gates, and each side is dimmed by a plain frame of its own in it: off: the one with WeakAuras' icon and sub-elements, on: the
+-- one with what the game draws. now(base): the alpha of the side with the aura while WeakAuras asks for base.
 local function SideAlpha(st, base)
   local s = st.sides
   if issecretvalue(base) then s.off:SetAlpha(1); s.on:SetAlpha(1); return base end      -- (a secret one cannot be compared: both sides at it)

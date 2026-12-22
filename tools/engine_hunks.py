@@ -940,7 +940,7 @@ end
         # ... and the time the condition is checked again at
         ('      recheckCode = "  nextTime = state[" .. trigger .. "] " .. andNotPaused\n',
          '      recheckCode = "  nextTime = state[" .. trigger .. "] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever: see above\n'),
-        # A 'Show On: Always' icon with one alpha without the aura and another with it reckons the second anew after every run of its
+        # A 'Show On: Always' icon with one alpha without the aura and another with it works out the second again after every run of its
         # conditions (Private.ForeverConditions, ForeverEngineAura.lua): the first may be the same as before.
         ('  checkConditions[data.uid] = checkConditionsFunc;\n',
          '  -- Forever: told after every run (ForeverEngineAura.lua)\n'
