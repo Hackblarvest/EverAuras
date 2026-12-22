@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.4.0 (2026-12-22)
+
+- **Icons on *Show On: Always* change with their aura, in combat too.** Conditions on *Aura(s) Found*, *Stacks* and
+  *Remaining Duration* now work on them: Slice and Dice grey and faint while it is down, bright while it is up, and red
+  and glowing for its last 3 seconds; a glow until you cast a buff; another colour by its stacks. They can change the
+  colour, *Desaturate*, the alpha, the zoom, the icon, the glow, the border and the sub-texts, and can be combined
+  (*All of*, *Any of*, *Else If*), with up to four looks while the aura is there. Until now the look for a missing aura
+  stayed on all the time (an icon dimmed to 40% stayed dim), and the one for a present aura never came. The *Display*
+  tab says what is drawn and names what is not (a size, a position, a sound).
+- **So conditions that did nothing until now do what they say.** If an *Always* icon of yours looks different after the
+  update, look at its *Conditions* tab.
+- **Outside of fights, sounds play only when the aura really comes or goes.** The game takes a renewed aura for one that
+  goes and one that comes. So a "buff is missing" display made its sound when you cast the buff again while it was still
+  up, when another rank took its place, and after every loading screen. For auras on you EverAuras now plays the sounds
+  itself outside of fights, as WeakAuras would: not while another trigger hides the display, and with *Own Only* only
+  for your own auras. In fights, and on other units, the game still plays them. There EverAuras keeps the one for a lost
+  aura quiet as you renew the aura yourself (on party and raid displays not always), but the one for a gained aura still
+  plays each time.
+- **Sunder Armor and Expose Armor are ready for patch 1.60.2.** From that patch on the two leave one debuff that they
+  share, *Sundered Armor*, instead of their own. Displays set to one of them, by name or by *Exact Spell ID*, find the
+  new one too, and nothing changes for you before the patch. The addon list will not call EverAuras out of date that day
+  either.
+- No more Lua errors from Dynamic Groups that close up when you pause and resume EverAuras in a fight, or open its
+  options while you are dead and the fight goes on.
+- After a `/reload` in a fight, WeakAuras' own labels, borders and glows on an icon lay under its dark cooldown swipe,
+  also after the fight, and a zoom that *In Combat* changes stayed. Not any more.
+- In a Dynamic Group that closes up, a border that a condition switches on no longer stands where no icon is.
+- In a Dynamic Group sorted by the time left, an *Always* icon now stands where WeakAuras puts one whose aura is
+  missing: last with *Ascending*, first with *Descending*.
+
 ## 1.3.0 (2026-12-16)
 
 - **The Display tab now says for every display what works in combat, what does not, and what to do instead.** It names
