@@ -48,7 +48,7 @@ BUFFTRIGGER2_HUNKS = [
      "    triggerStates[\"\"] = {\n"
      "      show = true, changed = true, time = time,\n"
      "      engineDelegated = true, active = false,\n"
-     "      progressType = nil, duration = nil, expirationTime = nil, stacks = nil,\n"
+     "      progressType = nil, duration = nil, expirationTime = triggerInfo.engineAbsent and math.huge or nil, stacks = nil,\n"
      "      unit = unit, name = name, icon = icon,\n"
      "      unitName = \"\", destName = \"\", casterName = \"\",\n"
      "      matchCount = 0, unitCount = 1, maxUnitCount = 1,\n"
@@ -940,6 +940,11 @@ end
         # ... and the time the condition is checked again at
         ('      recheckCode = "  nextTime = state[" .. trigger .. "] " .. andNotPaused\n',
          '      recheckCode = "  nextTime = state[" .. trigger .. "] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever: see above\n'),
+        # A 'Show On: Always' icon with one alpha without the aura and another with it reckons the second anew after every run of its
+        # conditions (Private.ForeverConditions, ForeverEngineAura.lua): the first may be the same as before.
+        ('  checkConditions[data.uid] = checkConditionsFunc;\n',
+         '  -- Forever: told after every run (ForeverEngineAura.lua)\n'
+         '  checkConditions[data.uid] = checkConditionsFunc and Private.ForeverConditions and Private.ForeverConditions(checkConditionsFunc) or checkConditionsFunc;\n'),
     ],
     "M33kAuras/M33kAuras.lua": [
         # 'Unit Name/Realm' looks the name up in a table. In dungeons and raids the game keeps the names of creatures secret
@@ -1076,6 +1081,7 @@ CHECKS = {
         "if issecretvalue(class) or not triggerInfo.class[class] then",
         "elseif triggerInfo.engineDelegated then",
         "return UpdateDelegatedState(time, triggerInfo, triggerStates)",
+        "expirationTime = triggerInfo.engineAbsent and math.huge or nil",
         "    if not triggerInfo.auranames and not triggerInfo.auraspellids then name = \"\" end\n",
         "if unitExists or unitExistScanFunc[unit] then",
         "elseif triggerInfo.groupTrigger and not triggerInfo.engineDelegated then",
@@ -1120,7 +1126,7 @@ CHECKS = {
     "M33kAuras/SubRegionTypes/StopMotion.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
     "M33kAuras/BossMods.lua": ['if (message and message ~= "" and operator and issecretvalue(v.message)) or '],
     "M33kAuras/Conditions.lua": ["stateVariableCheck = stateVariableCheck .. timerSecretCheck\n",
-        '"] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever'],
+        '"] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever', "Private.ForeverConditions(checkConditionsFunc)"],
     "M33kAuras/M33kAuras.lua": ["local internalVersion = 90\n",
         'if test and arg.init == "arg" and not arg.test then\n          test = "(not issecretvalue("..name..") and "..test..")"\n',
         'if scrubsecretvalues(UnitIsGroupLeader("player")) then -- Forever',

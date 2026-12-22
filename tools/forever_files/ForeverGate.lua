@@ -90,10 +90,26 @@ local function PowerAlpha(st, base)
   return v
 end
 
+---------------------------------------------------------------------------- the two sides of an Always icon
+-- 'Show On: Always' with one alpha without the aura (WeakAuras' own, which it goes on setting) and another with it (Engine.ApplySides). The region has the
+-- brighter one, through the same gates, and each side is dimmed by a plain frame of its own in it: off holds WeakAuras' icon and sub-elements, on what the
+-- game draws. now(base): the alpha of the side with the aura while WeakAuras asks for base.
+local function SideAlpha(st, base)
+  local s = st.sides
+  if issecretvalue(base) then s.off:SetAlpha(1); s.on:SetAlpha(1); return base end      -- (a secret one cannot be compared: both sides at it)
+  local ok, on = pcall(s.now, base)
+  if not ok then on = base end
+  local top = math.max(base, on)
+  s.off:SetAlpha(top > 0 and base / top or 1)
+  s.on:SetAlpha(top > 0 and on / top or 1)
+  return top
+end
+
 local function ApplyAlpha(st)
   if not st.alphaInstalled then return end
   local base = st.base
   if type(base) ~= "number" then base = 1 end          -- type() is fine on a secret; == nil is not
+  if st.sides then base = SideAlpha(st, base) end
   local value = base
   if st.power then value = PowerAlpha(st, base) end
   if st.rangeOn then
@@ -124,7 +140,7 @@ local function InstallAlpha(st)
 end
 
 local function RemoveAlphaIfUnused(st)
-  if not st.alphaInstalled or st.rangeOn or st.power then return end
+  if not st.alphaInstalled or st.rangeOn or st.power or st.sides then return end
   local region = st.region
   region.SetAlpha, region.GetAlpha = st.shadowSet, st.shadowGet   -- nil: back to the widget methods
   st.alphaInstalled = false
@@ -146,6 +162,31 @@ function G.ClearRange(region)
   local st = gates[region]
   if not (st and st.rangeOn) then return end
   st.rangeOn, st.inRange = false, nil
+  ApplyAlpha(st)
+  RemoveAlphaIfUnused(st)
+end
+
+function G.SetSides(region, off, on, now)
+  local st = State(region)
+  if not InstallAlpha(st) then return false end
+  st.sides = { off = off, on = on, now = now }
+  ApplyAlpha(st)
+  return true
+end
+
+-- a condition may have changed the alpha of the side with the aura alone, of which WeakAuras' own says nothing (Private.ForeverConditions)
+function G.SidesAgain(region)
+  local st = gates[region]
+  if st and st.sides then ApplyAlpha(st) end
+end
+
+function G.ClearSides(region)
+  local st = gates[region]
+  local s = st and st.sides
+  if not s then return end
+  st.sides = nil
+  s.off:SetAlpha(1)
+  s.on:SetAlpha(1)
   ApplyAlpha(st)
   RemoveAlphaIfUnused(st)
 end

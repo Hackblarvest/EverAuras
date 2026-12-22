@@ -63,7 +63,7 @@ table.insert(OptionsPrivate.registerRegions, function()
         local s = T("Colours the display's own icon or bar with the low colour while the resource is below the threshold (not a bar with a gradient).")
         local plan = Engine.Classify(data)
         if not plan then return s end
-        return s .. "\n\n" .. (plan.mode == "always"
+        return s .. "\n\n" .. (plan.mode == "always" and not (plan.sides and plan.sides.offs[0])
           and T("Here it colours only your icon while the aura is absent: the game draws the live one.")
           or T("Here it does nothing: the game draws this display's aura, and the display's own icon or bar is hidden."))
       end,
