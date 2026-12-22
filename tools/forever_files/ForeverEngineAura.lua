@@ -916,7 +916,8 @@ do
     end
     -- An element that only something else changes, in an Else If that some of the looks with the aura leave to it and others do not ('3 stacks: red; else In
     -- Combat: a glow'), stays WeakAuras' own on both sides, as in 1.3.0 (kept: its settings): the game's would never have that. Not a text the game writes
-    -- (plain: by the Display tab alone; was: in 1.3.0, so not 'x%s' where a condition gives it words only WeakAuras has, Engine.WAText).
+    -- (plain: by the Display tab alone; was: in 1.3.0, so not 'x%s' where a condition gives it words only WeakAuras has, Engine.WAText), nor one it writes
+    -- in a look only ('Always True' switches it on).
     local kept, plain = {}, Engine.SubTextRoles(Engine.SideData(data, { changes = {} }))
     local was = Engine.SubTextRoles(Engine.LookData(data, { changes = { { path = { "uid" }, value = false } } }))
     for i in ipairs(subs) do
@@ -933,6 +934,7 @@ do
         end
         if k > 1 then same, other = same or as, other or not as end          -- (the first is the one without the aura)
       end
+      for _, l in ipairs(same and other and not (sure or plain[i]) and all or {}) do sure = sure or Engine.SubTextRoles(Engine.SideData(data, l))[i] end
       if same and other and not (sure or plain[i] and was[i]) then touched[i], kept[i] = nil, names end
     end
     sides.alpha = touched.alpha or nil
@@ -1035,12 +1037,29 @@ do
           kinds[w], touched[i] = true, touched[i] or w ~= without and not kept[i]
           only[i] = only[i] and Shown(l, i) == "none" or nil
         end
-        if only[i] then                                                      -- (only something else ever switches it on: WeakAuras' own words, as in 1.3.0)
-          kinds.game = nil
-          if touched[i] and Reads(there) then cannot[name(i, key)] = true end
+        local others = there and (only[i] or not (kinds.wa or kinds.ours or kinds.game))
+        if only[i] then kinds.game = nil end                                 -- (only something else ever switches it on: WeakAuras' own words, as in 1.3.0)
+        if others and not kept[i] then
+          local function Given(l)                                            -- (by which conditions something else gives it words a player sees in a look)
+            local s, list = l.set[("sub.%d.%s"):format(i, key)], {}
+            local lit = not s and sub[key] ~= false or s and s.value
+            for _, e in ipairs(s and s.may or {}) do lit = lit or e[2] end
+            for _, e in ipairs(lit and List(l.set[("sub.%d.text_text"):format(i)]).may or {}) do
+              if Engine.OwnWords(data, e[2]) or Reads(e[2]) then list[#list + 1] = e[1] end
+            end
+            return table.concat(list, ",")
+          end
+          local first = Given(off)
+          local given, apart = first ~= "", false
+          for _, l in ipairs(looks) do
+            local g = Given(l)
+            given, apart = given or g ~= "", apart or g ~= first
+          end
+          if touched[i] and only[i] and Reads(there) or given and (touched[i] or apart) then cannot[name(i, key)] = true end
         end
-        -- so does one that something else gives other words, where the conditions on the aura leave it alone ('x%s'; In Combat: 'FIGHT')
-        local stays = kinds.game and plain[i] and not (was[i] or touched[i])
+        -- so does one that something else gives other words, where the conditions on the aura leave it alone ('x%s'; In Combat: 'FIGHT'), but not at alpha 0:
+        -- none of WeakAuras' own is to be seen there
+        local stays = most > 0 and kinds.game and plain[i] and not (was[i] or touched[i])
         if stays then
           kinds.game = nil
           for _, l in ipairs(looks) do l.changes[#l.changes + 1] = { path = { i, key }, value = false } end
@@ -2269,7 +2288,7 @@ do
   end
 
   -- A text as WeakAuras writes it without the aura, whose time and stacks are empty then: the words around them ("Left: %p"), or nil where it has none of
-  -- the two or no words (letters or digits; not the brackets of "(%s)", but with signs: anything at all).
+  -- the two or no words (letters or digits; not the brackets of "(%s)", but with signs: anything a player sees, so not a colour's codes).
   function Engine.WordsWithout(data, plan, text, signs)
     local out, empty, words = {}, false, false
     for _, part in ipairs(ParseText(tostring(text or ""))) do
@@ -2277,7 +2296,8 @@ do
       if sym and Engine.ReadsAuraOnly(data, plan, sym) then empty = true
       else
         out[#out + 1] = sym or (part.lit:gsub("%%", "%%%%"))
-        words = words or sym ~= nil or part.lit:gsub("\\n", ""):find(signs and "%S" or "[%w\128-\255]") ~= nil
+        local seen = (part.lit or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|[rn]", ""):gsub("\\n", "")
+        words = words or sym ~= nil or seen:find(signs and "%S" or "[%w\128-\255]") ~= nil
       end
     end
     return empty and words and table.concat(out) or nil
@@ -9559,6 +9579,7 @@ do
         if not tp then
           if Engine.ReadsAuraOnly(data, plan, raw) then
             mute = (keys.p or keys.t) and keys.s and T("the time and the stacks") or keys.s and T("the stacks") or T("the time")
+            if always and plan.sides and plan.sides.game[i] then why = nil end   -- (with the aura the game writes it: Engine.PlanSides)
           elseif Engine.ReadsAuraOnly(data, plan, raw, true) then
             still = true
           elseif always then
