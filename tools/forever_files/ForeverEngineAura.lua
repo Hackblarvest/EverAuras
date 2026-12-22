@@ -11197,7 +11197,7 @@ do
   -- name lose theirs for the moment such a spell takes to reach them (BRIEF), in a fight only when you named nobody. Nothing is taken
   -- away that the game would not take back: in a boss fight the sound file itself is muted instead, for that moment or the flight (not for
   -- a group's members, one of whom may lose his).
-  local HOLD, BRIEF, HUSH, FLIGHT = 1, 0.2, 0.2, 1.7
+  local HOLD, BRIEF, HUSH, FLIGHT = 1, 0.2, 0.2, 1.8             -- (Fireball: 41 yards at 24 a second)
   local hushed = {}                                               -- file -> when it may be heard again
   local function Hush(file, time)
     if not (MuteSoundFile and UnmuteSoundFile and pcall(MuteSoundFile, file)) then return end
@@ -11210,12 +11210,18 @@ do
   function Engine.Unhush()
     for file in pairs(hushed) do hushed[file] = nil; pcall(UnmuteSoundFile, file) end
   end
-  -- Spells that fly, whose aura comes as they land: Fireball, Frostbolt, Pyroblast, the stings, Concussive Shot (by name, any rank).
+  -- The class spells that fly and leave an aura of their own name, which comes as they land (by name, so any rank).
   local flies
   local function Flies(name)
     if not flies then
       flies = {}
-      for _, id in ipairs({ 133, 116, 11366, 1978, 3034, 3043, 19386, 5116 }) do flies[NameOf(id) or 0] = true end
+      for _, id in ipairs({ 133, 11366, 116, 401502, 412532, 428878,      -- Fireball, Pyroblast, Frostbolt, Frostfire Bolt, Spellfrost Bolt, Balefire Bolt
+                            6789, 431655,                                 -- Death Coil, Mind Spike
+                            1978, 3034, 3043, 24335, 409495,              -- Serpent, Viper, Scorpid and Wyvern Sting, Chimera Shot - Scorpid
+                            5116, 3674, 1310687, 409379,                  -- Concussive Shot, Black Arrow, Sniper Shot, Kill Command
+                            398196, 400009 }) do                          -- Quick Draw, Between the Eyes
+        flies[NameOf(id) or 0] = true
+      end
     end
     return flies[name]
   end
