@@ -13123,9 +13123,9 @@ do
     end)
     -- A renamed group is drawn anew under its new name (WeakAuras has added it already). What it had under the old one goes: nothing
     -- asks for that again. A renamed child keeps its place in the rows that stand until they are planned anew, which waits while auras
-    -- are secret: Dyn.GateLinks asks for each by its name. The place of a deleted one that had the new name before goes to a key
-    -- WeakAuras loads nothing under, so it stays shut. The row's signature gets the new name as well: with the old one, a plan with
-    -- another child of that name would pass for this row, which has no place for it. All its children are set up again as it is planned.
+    -- are secret: Dyn.GateLinks asks for each by its name. The place of a deleted one of the same row that had the new name before goes
+    -- to a key WeakAuras loads nothing under, so it stays shut. The row's signature gets the new name as well: with the old one, a plan
+    -- with another child of that name would pass for this row, which has no place for it. All its children are set up again as it is planned.
     Private.callbacks:RegisterCallback("Rename", function(_, _, old, new)
       local gone = {}
       for gid, st in pairs(states) do
@@ -15028,11 +15028,12 @@ do
 
   -- The alpha of the side with the aura, as WeakAuras asks for base on its own (ForeverGate, G.SetSides): the highest of the live icon's looks. One by
   -- something else (In Combat) counts there too. Each look's part of the highest lies on a plain frame of its own, in a fight too. A fade takes the
-  -- alpha's place on both sides, as in WeakAuras, and so does an alpha that is not the conditions' (custom code).
+  -- alpha's place on both sides, as in WeakAuras, and so does an alpha that is not the conditions' (custom code). The game keeps an alpha in 255 steps:
+  -- 0.3 that was set before the gate was there is read back as 0.302, and still is the conditions'.
   function Engine.LiveAlpha(att, base)
     local region, data, top, each = att.region, WA.GetData(att.region.id), 0, {}
     local active, tab = Active(region), tonumber(data and data.alpha) or 1
-    local free = region.animAlpha ~= nil or math.abs((tonumber(Now(data, active, "alpha", tab)) or 0) - base) > 0.0005
+    local free = region.animAlpha ~= nil or math.abs((tonumber(Now(data, active, "alpha", tab)) or 0) - base) > 0.003
     for k, l in ipairs(att.sided.looks) do
       each[k] = free and base or math.max(0, math.min(1, tonumber(Now(data, active, "alpha", tab, l.on)) or 0))
       if att.sided.floor and not issecretvalue(base) then each[k] = math.max(each[k], base) end
@@ -15626,7 +15627,7 @@ local function ComputeSig(region, data, plan)
     table.concat(data.backgroundColor or {}, ","), table.concat(data.icon_color or {}, ","),
     tostring(data.foreverEngineRange), tostring(data.foreverEngineRangeSpell), tostring(data.foreverEngineGlowPart),
     SoundSig(data), tostring(data.parent), Dyn.Sig(data), plan.stacks and plan.stacks.key or "", plan.looksKey or "",
-    plan.buffed and plan.buffed.key or "", plan.group and tostring(data.alpha) or "",   -- copies on unit frames
+    plan.buffed and plan.buffed.key or "", (plan.group or plan.looksKey) and tostring(data.alpha) or "",   -- copies on unit frames; Engine.LookAlpha
     table.concat(data.color or {}, ","), region.icon and table.concat({ region.icon:GetTexCoord() }, ",") or "",
     Engine.AnimKey(data) }
   if data.regionType == "progresstexture" then
