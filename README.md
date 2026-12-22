@@ -441,10 +441,10 @@ most of the ones you use.
 
 If you pause EverAuras before a fight and resume it during the fight (Shift-Click on its minimap or Addon
 Compartment icon), or have its options open as a fight begins without you (somebody else pulls the boss), the
-game takes over the displays again only when the fight ends. Until then WeakAuras draws them itself: they show
-whether the aura is there or not, without countdown or stacks, and their sounds do not play when the aura comes
-or goes (an *On Show* sound set to *Loop* repeats until the fight ends; on a *Show On: Always* icon, whose sounds
-stay WeakAuras' own, it goes on).
+game takes over the displays again only when the fight ends. Until then WeakAuras draws them itself: they are on
+the screen all the time, with the aura or without it, and have no countdown and no stacks. Their sounds do not play
+when the aura comes or goes (an *On Show* sound set to *Loop* repeats until the fight ends; on a *Show On: Always*
+icon, whose sounds stay WeakAuras' own, it goes on).
 
 Why each of these limits is there is written next to the code that meets it, in `tools/forever_files/`.
 
