@@ -29,7 +29,7 @@ set -euo pipefail
 
 REPO="m33shoq/M33kAuras"
 # the only place in tools/ with the number: the code and every TOC of the build get it from here
-VERSION="1.3.0"
+VERSION="1.4.0"
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$TOOLS/.." && pwd)"
 W="${EVERAURAS_WORKDIR:-$ROOT/m33k-build}"
