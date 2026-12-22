@@ -2249,7 +2249,8 @@ end
 do
   -- The spell ids a plan's sounds are registered for, and their part of the sounds' signature.
   local function SoundIds(plan)
-    local ids = (plan.missingPart and plan.missingPart.ids) or plan.ids or {}
+    local part = plan.missingPart or (plan.parts and (plan.parts.missing or plan.parts.found)) or plan
+    local ids = part.ids or {}
     if #ids == 0 and plan.nameless then
       local seen, n, _, sum = SeenIds(plan)
       return seen, ("%d:%d"):format(n, sum)         -- a thousand ids: a checksum, not a string of them
@@ -2326,6 +2327,13 @@ do
   -- registered there since 0.8. Anywhere else ApplySounds asks the game first (Engine.SoundTaken). Removing a
   -- sound is not restricted.
   Engine.SOUND_RESTRICTIONS = { "Combat", "Encounter", "ChallengeMode", "PvPMatch" }
+  -- A boss fight's restriction, from the event on that says it is about to begin: what is taken away from the game then does not come back.
+  function Engine.BossLock()
+    local get, types, states = C_RestrictedActions and C_RestrictedActions.GetAddOnRestrictionState, Enum and Enum.AddOnRestrictionType, Enum and Enum.AddOnRestrictionState
+    if not (get and types and types.Encounter ~= nil and states and states.Inactive ~= nil) then return false end
+    local ok, state = pcall(get, types.Encounter)
+    return ok and (issecretvalue(state) or state ~= states.Inactive)
+  end
   function Engine.SoundSafe()
     if not Engine.IsSafe() then return false end
     local get = C_RestrictedActions and C_RestrictedActions.GetAddOnRestrictionState
@@ -2342,11 +2350,10 @@ do
     return true
   end
 
-  -- In a fight the game takes sounds too: the /fdsnd probe (2026-10-22, three clients) had every registration
-  -- taken in combat (the lockdown, auras secret, the Combat restriction on), in an instance (Map) and at each
-  -- moment a fight starts or ends, with no ADDON_ACTION_BLOCKED; so does a running PvP match. An encounter's
-  -- restriction refuses new ones (no id, no error) from the moment it is active to its end; those registered
-  -- before stay. A Challenge Mode's was not probed. So outside Engine.SoundSafe one registration of the display's first
+  -- The game takes sounds in a fight too: in combat (the lockdown, auras secret, the Combat restriction on), in an
+  -- instance (Map), in a running PvP match and at each moment a fight starts or ends. An encounter's restriction
+  -- refuses new ones (no id, no error) from the moment it is active to its end; those registered before stay. What a
+  -- Challenge Mode's does is not known. So outside Engine.SoundSafe one registration of the display's first
   -- sound and spell, on the first of its members who is there, tells whether the game takes them now: made
   -- before the display's old sounds go, and removed at once (in the same frame: it never plays). On 'stacks
   -- increased' where the game has it, so it is never the same as one of the display's own (Added / Removed).
@@ -2376,7 +2383,7 @@ do
 
   -- A display WeakAuras loads only in a fight ('In Combat', 'In Encounter', 'Secret Restrictions Active'): its
   -- sounds would be added as it loads and go as it unloads, so a fight whose restriction refuses them (an
-  -- encounter's may) would never play them. They stay registered while it is not loaded instead, once it has
+  -- encounter's does) would never play them. They stay registered while it is not loaded instead, once it has
   -- loaded (ApplySounds).
   function Engine.FightLoad(data)
     local l = type(data.load) == "table" and data.load or {}
@@ -2395,10 +2402,12 @@ do
   -- been loaded (Engine.FightLoad).
   function Engine.SoundLine(data, plan, plays, said, off, more)
     if #said + #off == 0 then return nil end
+    local you = Engine.CanWatch(plan)                             -- (EverAuras' own out of fights: Engine.TurnSounds)
     local s
     if #said > 0 then
-      s = T("|cff33ff99Sounds:|r %s; the game plays %s itself, once, also in combat%s."):format(table.concat(said, "; "), #plays == 1 and T("it") or T("them"),
-        Engine.Gated(data, plan) and (Engine.CanWatch(plan) and T(", there also while the display's other trigger(s) hide it")
+      s = (you and T("|cff33ff99Sounds:|r %s; once, also in combat, where the game plays %s itself%s.")
+           or T("|cff33ff99Sounds:|r %s; the game plays %s itself, once, also in combat%s.")):format(table.concat(said, "; "), #plays == 1 and T("it") or T("them"),
+        Engine.Gated(data, plan) and (you and T(", also while the display's other trigger(s) hide it")
                                       or T(", and also while the display's other trigger(s) hide it")) or "")
     else
       s = T("|cffff9933Sounds:|r")
@@ -2411,17 +2420,22 @@ do
     end
     if #plays == 0 then return table.concat(out, " ") end
     for _, m in ipairs(more or {}) do out[#out + 1] = m end
+    local routes = SoundRoutes(plan) or {}
+    if routes[plays[1]] == "Added" or routes[plays[2]] == "Added" then
+      out[#out + 1] = T("In combat the sound for a gained aura also plays when the aura is renewed.")
+    end
     local acts = type(data.actions) == "table" and data.actions or {}
     if plays[1] == "start" then
       if type(acts.start) == "table" and acts.start.do_loop then out[#out + 1] = T("'Loop' and 'Repeat After' are not used.") end
-      if type(acts.finish) == "table" and acts.finish.stop_sound then out[#out + 1] = T("'Stop Sound' does not stop a sound the game plays.") end
+      if type(acts.finish) == "table" and acts.finish.stop_sound then out[#out + 1] = T("'Stop Sound' does not stop the 'On Show' sound.") end
     end
     if (plan.filterString or ""):find("PLAYER", 1, true) then
       local ok, spell = pcall(C_Spell.GetSpellName, plan.firstId)
       local one = ok and not plan.nameless and Engine.SingleSpell(data) and type(spell) == "string" and not issecretvalue(spell) and spell ~= ""
-      out[#out + 1] = T("It can also play for someone else's %s there: the game does not tell a sound whose aura it is."):format(one and spell or T("aura"))
+      out[#out + 1] = (you and T("In combat it can also play for someone else's %s: the game does not tell a sound whose aura it is.")
+                       or T("It can also play for someone else's %s: the game does not tell a sound whose aura it is.")):format(one and spell or T("aura"))
     end
-    if Engine.FightLoad(data) and not Engine.CanWatch(plan) then
+    if Engine.FightLoad(data) and not you then
       out[#out + 1] = T("Its Load tab loads it only in a fight, but once it has been loaded, its sounds play outside of fights too.")
     end
     return table.concat(out, " ")
@@ -10759,6 +10773,7 @@ local function ClearSounds(att)
   att.soundIDs, att.soundSig, att.soundRouted, att.soundFailSig = nil, nil, nil, nil
   att.soundOwn, att.soundReg, att.soundNames, att.soundHeld = nil, nil, nil, nil     -- (Engine.WatchSounds, Engine.CastSounds)
   Engine.watched[att] = nil
+  if att.soundOwed then att.soundOwed.till = GetTime() + 0.1 end
 end
 
 -- WeakAuras' own playback of a routed or muted sound (ApplySounds) would play whenever WeakAuras shows or hides the
@@ -10773,6 +10788,7 @@ local function HookSoundPlay(att, region)
       local d = WA.GetData(self.id)
       local acts = d and d.actions
       if acts and ((options == acts.start and a.soundRouted.start) or (options == acts.finish and a.soundRouted.finish)) then
+        if a.soundOwed and options == acts.start then Engine.SayOwed(a) end
         return
       end
     end
@@ -10798,7 +10814,8 @@ local function ApplySounds(att, region, data, plan)
   local loaded = not (WA.IsAuraLoaded and region.id) or WA.IsAuraLoaded(region.id) == true
   att.soundLoaded = loaded                                        -- WeakAuras' load state (Engine.LoadSounds)
   att.soundSeen = att.soundSeen or loaded
-  if not loaded and att.soundSeen and Engine.FightLoad(data) then loaded = true end
+  if not loaded and att.soundSeen and Engine.FightLoad(data)
+     and not (data.load.use_encounter and not data.load.use_combat and Engine.CanWatch(plan)) then loaded = true end
   local want, sig = {}, { plan.unit, idSig }
   if routes and api then
     for _, when in ipairs({ "start", "finish" }) do
@@ -10854,7 +10871,7 @@ local function ApplySounds(att, region, data, plan)
   if own then sig[#sig + 1] = "own" end
   sig = table.concat(sig, ";")
   if att.soundSig == sig or att.soundFailSig == sig then return end
-  if own or (Engine.soundsAway and #want > 0) then
+  if own or (Engine.soundsAway and #want > 0 and not Engine.BossLock()) then
     -- nothing is registered with the game: EverAuras plays them, or a loading screen is on (soundSig stays nil then, for
     -- Engine.RetrySounds after it). WeakAuras' own playback stays out of it either way
     ClearSounds(att)
@@ -10889,7 +10906,8 @@ local function ApplySounds(att, region, data, plan)
   local info = { unitToken = plan.unit, throttleSeconds = 0.5 }   -- one table for the whole run
   local taken, refused = 0, 0
   -- what each registration is for, and the names of its spells, for Engine.CastSounds (not for a list of hundreds of spells)
-  local reg = not plan.nameless and { on = {}, tok = {}, spell = {}, ask = { want[1], tokens, ids[1] } } or nil
+  att.soundAsk = { want[1], tokens, ids[1] }                      -- (for Engine.SoundTaken)
+  local reg = not plan.nameless and { on = {}, tok = {}, spell = {}, ask = att.soundAsk } or nil
   att.soundReg, att.soundNames = reg, reg and Engine.SoundNames(ids)
   for _, w in ipairs(want) do
     local okCount = 0
@@ -11014,8 +11032,10 @@ do
       for i = 1, 200 do
         local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
         if ok and a == nil then break end
-        local id = ok and not issecretvalue(a) and type(a) == "table" and a.spellId or nil
-        if id == nil or issecretvalue(id) then there = false; break end
+        local id
+        if ok and not issecretvalue(a) and type(a) == "table" then id = a.spellId end
+        if issecretvalue(id) and Engine.IsSafe() then id = 0 end  -- (out of a fight: one that is always secret, none of ours)
+        if issecretvalue(id) or id == nil then there = false; break end
         there[id] = true
       end
       seen[key] = there
@@ -11027,7 +11047,7 @@ do
 
   -- The sounds of the displays on you, by their spells: out of fights the auras can be read, so EverAuras plays them itself, as an
   -- aura is really gone or new. att.soundOwn: want (the sounds), set (the spells), there (is one of them on you; nil: not known
-  -- yet), lost (one is gone this moment: renewed, or gone for good?).
+  -- yet), lost (none of them is there this moment: renewed, or gone for good?).
   function Engine.CanWatch(plan)
     return plan.unit == "player" and not plan.group and not plan.nameless and #(Engine.SoundIds(plan)) > 0
   end
@@ -11038,11 +11058,28 @@ do
     return Engine.fight == true or not Engine.SoundSafe()
   end
 
+  local function Sound(w)                                         -- (it ends after five seconds, as the game ends its own)
+    local ok, _, handle = pcall(PlaySoundFile, w.src.soundFileName or w.src.soundFileID, w.channel)
+    if ok and handle then C_Timer.After(5, function() pcall(StopSound, handle) end) end
+  end
   -- As WeakAuras would: not for a display it does not show (another trigger, the Load tab), nor in the options, nor at login.
   local function Play(att, region, trigger)
-    if WA.IsOptionsOpen() or Private.SquelchingActions() or not Engine.DrawnNow(region, att) then return end
-    for _, w in ipairs(att.soundOwn.want) do
-      if w.trigger == trigger then pcall(PlaySoundFile, w.src.soundFileName or w.src.soundFileID, w.channel) end
+    att.soundOwed = nil
+    if WA.IsOptionsOpen() or Private.SquelchingActions() then return end
+    local want = att.soundOwn.want
+    if not Engine.DrawnNow(region, att) then att.soundOwed = { trigger = trigger, want = want }; return end
+    for _, w in ipairs(want) do
+      if w.trigger == trigger then Sound(w) end
+    end
+  end
+  -- WeakAuras runs its On Show (HookSoundPlay): what came or went while it was hidden, if that is what On Show stands for; also in the
+  -- moment a fight takes the sounds over (till: ClearSounds), when 'In Combat' shows it.
+  function Engine.SayOwed(att)
+    local owed = att.soundOwed
+    att.soundOwed = nil
+    if owed.till and GetTime() > owed.till or WA.IsOptionsOpen() or Private.SquelchingActions() then return end
+    for _, w in ipairs(owed.want) do
+      if w.when == "start" and w.trigger == owed.trigger then Sound(w) end
     end
   end
 
@@ -11060,7 +11097,7 @@ do
       Play(att, region, "Removed")
     elseif not own.lost then
       own.lost = true
-      C_Timer.After(0.2, function()
+      C_Timer.After(0.4, function()                               -- (longer than a rank seen for the first time takes: QueueSpellbookRefresh)
         if att.soundOwn ~= own or not own.lost then return end
         own.lost = nil
         if not Engine.soundsAway then Look(att, region, {}, true) end
@@ -11068,17 +11105,18 @@ do
     end
   end
 
+  local turn                                                      -- what was found on you, for all displays that change hands at once
   function Engine.StartWatch(att, region, plan, want, ids)
     local set = {}
     for _, id in ipairs(ids) do set[id] = true end
     att.soundOwn = { want = want, set = set }
     Engine.watched[att] = region
-    if not Engine.soundsAway then att.soundOwn.there = OnUnit("player", plan, set, {}) end
+    if not Engine.soundsAway then att.soundOwn.there = OnUnit("player", plan, set, turn or {}) end
   end
 
   -- Your auras changed (or may have, over a loading screen).
-  function Engine.WatchSounds(sure)
-    if Engine.soundsAway or not next(Engine.watched) then return end
+  function Engine.WatchSounds(sure, now)
+    if (Engine.soundsAway and not now) or not next(Engine.watched) then return end
     local seen = {}
     for att, region in pairs(Engine.watched) do Look(att, region, seen, sure) end
   end
@@ -11088,10 +11126,12 @@ do
   function Engine.TurnSounds(fight)
     if fight ~= nil then Engine.fight = fight end
     local game = Engine.GameSounds()
-    if game then Engine.WatchSounds(true) end
+    if game then Engine.WatchSounds(true, fight and Engine.soundsTurn ~= nil) end      -- (soundsTurn: the loading screen itself is over)
+    turn = {}
     for region, att in pairs(attachments) do
       if att.active and att.want and att.soundYou and (att.soundOwn ~= nil) == game then SoundsAgain(region, att) end
     end
+    turn = nil
   end
 
   -- A loading screen: the game removes your auras and adds them again. Its sounds wait until two seconds after it; what EverAuras
@@ -11102,9 +11142,10 @@ do
     if Engine.soundsAway then return end
     Engine.soundsAway = true
     local takes = Engine.SoundSafe() or nil                       -- nil: not asked yet
+    if Engine.BossLock() then takes = false end
     for _, att in pairs(attachments) do
       if #(att.soundIDs or {}) > 0 then
-        if takes == nil and att.soundReg then takes = Engine.SoundTaken(unpack(att.soundReg.ask)) end
+        if takes == nil then takes = Engine.SoundTaken(unpack(att.soundAsk)) end
         if takes then
           local routed = att.soundRouted
           ClearSounds(att)
@@ -11149,17 +11190,19 @@ do
     return names
   end
 
-  -- You or your pet have cast a spell, which the game says just before the auras it puts on. Where it renews an aura, the game would
-  -- play the sound for one that is gone: that registration is taken away for a second. So is the one for a gained aura where the
-  -- unit is seen to have it already (out of fights). to: the name of whom you cast it on, nil when that is not known. In a fight the
-  -- members of a group keep theirs unless it is known who was meant. Nothing is taken away that the game would not take back: in a
-  -- boss fight the sound file itself is muted for half a second instead (not for a group's members, one of whom may lose his).
-  local HOLD, HUSH = 1, 0.5
+  -- You or your pet have cast a spell, which the game says just before the auras it puts on. Should it renew an aura, the game would
+  -- play the sound for one that is gone: that registration is taken away at every cast, for a second (HOLD), or until a spell that flies
+  -- has landed (FLIGHT). So is the one for a gained aura where the unit is seen to have it already (out of fights). to: the name of whom
+  -- you cast it on, nil on yourself, for a spell on the whole group or when it is not known. Displays on group members: those you did not
+  -- name lose theirs for the moment such a spell takes to reach them (BRIEF), in a fight only when you named nobody. Nothing is taken
+  -- away that the game would not take back: in a boss fight the sound file itself is muted instead, for that moment or the flight (not for
+  -- a group's members, one of whom may lose his).
+  local HOLD, BRIEF, HUSH, FLIGHT = 1, 0.2, 0.2, 1.7
   local hushed = {}                                               -- file -> when it may be heard again
-  local function Hush(file)
+  local function Hush(file, time)
     if not (MuteSoundFile and UnmuteSoundFile and pcall(MuteSoundFile, file)) then return end
-    hushed[file] = GetTime() + HUSH
-    C_Timer.After(HUSH, function()
+    hushed[file] = math.max(hushed[file] or 0, GetTime() + time)
+    C_Timer.After(time, function()
       if hushed[file] and GetTime() >= hushed[file] - 0.05 then hushed[file] = nil; pcall(UnmuteSoundFile, file) end
     end)
   end
@@ -11167,11 +11210,19 @@ do
   function Engine.Unhush()
     for file in pairs(hushed) do hushed[file] = nil; pcall(UnmuteSoundFile, file) end
   end
+  -- Spells that fly, whose aura comes as they land: Fireball, Frostbolt, Pyroblast, the stings, Concussive Shot (by name, any rank).
+  local flies
+  local function Flies(name)
+    if not flies then
+      flies = {}
+      for _, id in ipairs({ 133, 116, 11366, 1978, 3034, 3043, 19386, 5116 }) do flies[NameOf(id) or 0] = true end
+    end
+    return flies[name]
+  end
   local function Meant(unit, to)
-    if not to then return true end
     local name = UnitName(unit)
-    if issecretvalue(name) or type(name) ~= "string" then return true end
-    return name == to or name == to:match("^(.-)%-")
+    if issecretvalue(name) then return true end
+    return name ~= nil and (not to or name == to or name == to:match("^(.-)%-"))
   end
   local function Back(att, held)
     if att.soundHeld ~= held then return end                      -- (registered afresh since, or gone)
@@ -11190,7 +11241,7 @@ do
         end
         held[i] = nil                                             -- (a field may be cleared while the table is walked)
       else
-        left = math.min(left or HOLD, at - now)
+        left = math.min(left or FLIGHT, at - now)
       end
     end
     if left then C_Timer.After(left, function() Back(att, held) end) else att.soundHeld = nil end
@@ -11205,13 +11256,16 @@ do
       end
     end
   end
-  local function Hold(att, to, safe)
-    local reg, held, any = att.soundReg, att.soundHeld or {}, false
-    if att.want.group and not safe and not to then return end
-    local seen, set, meant = {}, nil, {}
+  local function Hold(att, to, safe, fly)
+    local reg, held, any = att.soundReg, att.soundHeld or {}, nil
+    local seen, set, meant = {}, nil, {}                          -- meant: how long the unit's are away, or false
     for i, sid in ipairs(att.soundIDs) do
       local w, tok = reg.on[i], reg.tok[i]
-      if w and meant[tok] == nil then meant[tok] = Meant(tok, to) end
+      if w and meant[tok] == nil then
+        -- a spell on the whole group reaches members you did not name, in this very moment; in a fight it names nobody, nor does one on you
+        local mine, many = Meant(tok, to), att.want.group or UNIT_OK[tok] == "group"
+        meant[tok] = mine and (fly and FLIGHT or (to or safe or not many) and HOLD) or many and (mine or safe) and BRIEF or false
+      end
       local go = w and meant[tok] and w.trigger == "Removed"
       if w and meant[tok] and w.trigger == "Added" and safe then
         if not set then set = {} for _, id in ipairs(reg.spell) do set[id] = true end end
@@ -11219,28 +11273,30 @@ do
       end
       if go then
         if not held[i] then
-          if not any and not safe and not next(held) and not Engine.SoundTaken(unpack(reg.ask)) then
-            if not att.want.group then Hush(w.src.soundFileName or w.src.soundFileID) end
+          if not any and not safe and not next(held) and (Engine.BossLock() or not Engine.SoundTaken(unpack(reg.ask))) then
+            if not att.want.group then Hush(w.src.soundFileName or w.src.soundFileID, fly and FLIGHT or HUSH) end
             return
           end
           pcall(C_UnitAuras.RemoveAuraSound, sid)
         end
-        held[i], any = GetTime() + HOLD, true
+        held[i], any = math.max(held[i] or 0, GetTime() + meant[tok]), math.min(any or FLIGHT, meant[tok])
       end
     end
-    if any and not att.soundHeld then
+    if any then
       att.soundHeld = held
-      C_Timer.After(HOLD, function() Back(att, held) end)
+      C_Timer.After(any, function() Back(att, held) end)
     end
   end
   function Engine.CastSounds(id, to)
     if issecretvalue(id) or type(id) ~= "number" then return end
     local name, safe
+    local moved = Engine.MovedAuras()                             -- (Sunder Armor leaves 'Sundered Armor')
+    moved = moved and moved.ids[id]
     for _, att in pairs(attachments) do
       local names = att.active and att.want and att.soundNames
       if names and #(att.soundIDs or {}) > 0 then
         if name == nil then name, safe = NameOf(id) or false, Engine.SoundSafe() end
-        if names[id] or (name and names[name]) then Hold(att, to, safe) end
+        if names[id] or (name and names[name]) or (moved and names[moved]) then Hold(att, to, safe, Flies(name)) end
       end
     end
   end
@@ -11452,7 +11508,8 @@ do
   -- the end of a sentence on a sound the game plays, after its moment
   local function SoundTail(data, plan, partyOnly)
     return (plan.stacks and T(", whatever its stacks") or "") .. T(", also in combat") .. (partyOnly and T(", not in a raid") or "")
-           .. (Engine.Gated(data, plan) and T(", and also while the display's other triggers hide it") or "")
+           .. (Engine.Gated(data, plan) and (Engine.CanWatch(plan) and T(", there also while the display's other triggers hide it")
+                                             or T(", and also while the display's other triggers hide it")) or "")
   end
 
   -- An Aura trigger that WeakAuras reads itself and can lose sight of in a fight: none that shows all the time, nor one whose
@@ -15408,7 +15465,7 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     Engine.RetrySounds()     -- sounds the game refused in the fight, or out of it
   end
   local unit = REFRESH[event]
-  if unit then LearnFromUnit(unit) end
+  if unit then Guard("sounds", Engine.BackNow, unit); LearnFromUnit(unit) end
   local roster = event == "GROUP_ROSTER_UPDATE"
   if unit or roster or event == "PLAYER_ENTERING_WORLD" then pcall(Dyn.UpdateUnit, unit) end
   -- you are in a raid: displays on the whole raid make their raid copies now (in combat: as it ends, Flush), the ones not loaded in

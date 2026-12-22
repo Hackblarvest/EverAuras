@@ -91,7 +91,8 @@ C.FEATURES = {
       "f:C_UnitAuras.AddAuraSound", "f:C_UnitAuras.RemoveAuraSound", "v:Enum.UnitAuraSoundTrigger.Added",
       "v:Enum.UnitAuraSoundTrigger.Removed", "f:C_RestrictedActions.GetAddOnRestrictionState",
       "e:UNIT_SPELLCAST_SENT", "e:UNIT_SPELLCAST_SUCCEEDED", "e:PLAYER_LEAVING_WORLD", "e:LOADING_SCREEN_ENABLED", "e:LOADING_SCREEN_DISABLED",
-      "v:Enum.AddOnRestrictionState.Inactive", "e:ADDON_RESTRICTION_STATE_CHANGED" } },
+      "v:Enum.AddOnRestrictionState.Inactive", "e:ADDON_RESTRICTION_STATE_CHANGED", "v:Enum.AddOnRestrictionType.Encounter",
+      "v:Enum.AddOnRestrictionState.Activating", "f:PlaySoundFile", "f:StopSound", "f:MuteSoundFile", "f:UnmuteSoundFile" } },
   { name = "Range gate", items = {
       "f:C_Spell.IsSpellInRange", "f:C_Spell.GetSpellIDForSpellIdentifier", "f:C_Spell.SpellHasRange",
       "f:C_SpellBook.IsSpellKnown", "f:C_Timer.NewTicker", "f:C_CurveUtil.EvaluateColorValueFromBoolean" } },
