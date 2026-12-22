@@ -741,8 +741,8 @@ do
 
   -- What an Always icon needs beside the plain drawing; nil where no condition asks its aura. sides:
   --   off, looks  the look without the aura, and the ones with it (as Engine.StackLooks'; time: { ge, le }). A look: changes, key, on[ci]: whether
-  --               condition ci is on in it (true, false, or "wa": as WeakAuras finds, since it hangs on something else), and set[property]: its value, and
-  --               may: what those others may make of it ({ ci, value })
+  --               condition ci is on in it (true, false, or "wa": as WeakAuras finds, since it hangs on something else), and set[property]: its value,
+  --               may: what those others may make of it ({ ci, value }), and sure: a condition on the aura gives it
   --   asks[ci]    condition ci asks the aura, or is an Else If behind one that does
   --   alpha       the display has an alpha for each side (Engine.LiveAlpha)
   --   split[i]    sub-element i is drawn by the game on each side; offs[i]: it can show without the aura, so it has a copy there; offs[0]: the picture has
@@ -813,6 +813,7 @@ do
               v = type(base) == "table" and { 1, 1, 1, 1 } or p[2] == "text_text" and "" or type(base) == "number" and 0 or false
             end
             if not s then s = { path = p, base = base, value = base, may = {} }; l.set[chg.property] = s end
+            s.sure = s.sure or not open
             if chg.value == nil and PICKED[p[2] or p[1]] then                -- (one picked from a list, and a picture: as it was)
             elseif open then s.may[#s.may + 1] = { ci, v }
             elseif before then table.insert(s.may, 1, { ci, s.value }); s.value = v     -- (while one of those before it in its chain is on, this one is not)
@@ -913,6 +914,25 @@ do
         for _, m in ipairs(all) do touched[i] = touched[i] or State(m, id) ~= State(off, id) end
       end
     end
+    -- An element that only something else changes, in an Else If that some of the looks with the aura leave to it and others do not ('3 stacks: red; else In
+    -- Combat: a glow'), stays WeakAuras' own on both sides, as in 1.3.0 (kept: its settings): the game's would never have that.
+    local kept = {}
+    for i in ipairs(subs) do
+      local same, other, sure, names = false, false, not (open[i] and touched[i]), {}
+      for k, l in ipairs(sure and {} or all) do
+        local as = true
+        for _, m in ipairs({ off, l }) do
+          for id, s in pairs(m.set) do
+            if s.path[2] and s.path[1] == i then
+              sure, as = sure or s.sure, as and State(l, id) == State(off, id)
+              names["'" .. tostring(Engine.PropName(data, id) or id) .. "'"] = true
+            end
+          end
+        end
+        if k > 1 then same, other = same or as, other or not as end          -- (the first is the one without the aura)
+      end
+      if same and other and not sure then touched[i], kept[i] = nil, names end
+    end
     sides.alpha = touched.alpha or nil
     local differs = sides.endless
     for _, y in pairs(touched) do differs = differs or y end
@@ -960,6 +980,8 @@ do
     -- cannot). By the look's data alone: its conditions are in it.
     local mine = { auraTriggers = { [ti] = sides.timed and "absent" or true } }
     local code, plain, names = Engine.CodeTouchesSubs(data, mine), Engine.SubTextRoles(Engine.SideData(data, { changes = {} })), {}
+    -- the texts the game wrote in 1.3.0: not 'x%s' where a condition gives it words only WeakAuras has (Engine.WAText)
+    local was = Engine.SubTextRoles(Engine.LookData(data, { changes = { { path = { "uid" }, value = false } } }))
     local function Shown(l, i, on)
       local d = Engine.SideData(data, l, on and { { path = { i, Engine.SUB_SWITCH[subs[i].type] }, value = true } })
       local sub = d.subRegions[i]
@@ -978,7 +1000,7 @@ do
       if words ~= "" then return T("the text '%s'"):format(words) end
       return "'" .. tostring(Engine.PropName(data, ("sub.%d.%s"):format(i, key)) or subs[i].type):gsub(": .*$", "") .. "'"
     end
-    local unread, half, coded, named, dim, hidden, lost, empty, taken = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    local unread, half, coded, named, over, wordy, dim, hidden, lost, empty, taken, only = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
     local need = #looks > 1 or sides.alpha or sides.timed
     for i, sub in ipairs(subs) do
       local key, decor = Engine.SUB_SWITCH[List(sub).type], Engine.DECOR[List(sub).type]
@@ -997,19 +1019,39 @@ do
           if Shown(off, i, true) ~= "ours" then table.remove(off.changes) end
         end
         local without = May(off)
+        -- (the time or the stacks a condition gives it for the missing aura, where they are another trigger's: 'Dynamic Information')
+        if without == "game" and (there ~= sub.text_text or on and on.value) and Engine.OwnWords(data, there) then without = "wa" end
         sides.bare[i] = without == "game" or nil
         local kinds = { [without] = true }
+        only[i] = without == "game" and Shown(off, i) == "none" or nil
         for _, l in ipairs(looks) do
           local w = May(l)
-          kinds[w], touched[i] = true, touched[i] or w ~= without
+          kinds[w], touched[i] = true, touched[i] or w ~= without and not kept[i]
+          only[i] = only[i] and Shown(l, i) == "none" or nil
+        end
+        if only[i] then kinds.game = nil end                                 -- (only something else ever switches it on: WeakAuras' own words, as in 1.3.0)
+        -- Words only WeakAuras can write on one side, and the aura's time or stacks on the other: WeakAuras' own text does not go as the aura comes. So each is
+        -- as in 1.3.0: a text that was WeakAuras' own then stays so on both sides, and one the game wrote is the Display tab's in every look. Where a condition
+        -- switches on the words for the missing aura, both are seen with the aura (Engine.ShowsOther).
+        local both = false
+        if kinds.wa and kinds.game then
+          local own = not (plain[i] and was[i]) and (without == "wa" or without == "ours")
+          both = not own and without == "wa" and on and on.value
+          for _, l in ipairs(looks) do
+            if own then l.changes[#l.changes + 1] = { path = { i, key }, value = false }
+            elseif plain[i] and not both and May(l) == "wa" then l.changes[#l.changes + 1] = { path = { i, "text_text" }, value = sub.text_text } end
+          end
+          if own then kinds.game = nil end
         end
         sides.game[i] = kinds.game
-        if touched[i] and kinds.wa then (names[i] and named or kinds.game and half or code and sub.type == "subtext" and coded or unread)[name(i, key)] = true
+        if touched[i] and kinds.wa then
+          (both and over or kinds.game and half or names[i] and named or code and sub.type == "subtext" and coded or unread)[name(i, key)] = true
         -- one that something else changes too stays WeakAuras' own where only the alpha differs, but where one side is not to be seen at all
         elseif kinds.ours and not kinds.wa and (touched[i] or (sides.alpha and (gone or not (open[i] or code)))) then
           sides.split[i], sides.offs[i], need = true, without == "ours" and most > 0 or nil, true
         end
-        if sides.alpha and not sides.split[i] and (without == "ours" or without == "wa") then dim[name(i, key)] = true end
+        for n in pairs(not sides.split[i] and kept[i] or {}) do cannot[n] = true end
+        if sides.alpha and not sides.split[i] and (both or not kinds.game) and (without == "ours" or without == "wa") then dim[name(i, key)] = true end
       elseif decor and sides.alpha and (sub[decor[2]] ~= false or Engine.SubPropOn(data, i, decor[2], mine)) then
         dim[name(i, decor[2])] = true
       end
@@ -1056,14 +1098,32 @@ do
       if not loose then sides.offs[0], need = true, true
       elseif faint then
         sides.floor = true
-        local c = List(off.set.color and off.set.color.value or data.color)
-        if sides.dimmed or Range(off) * (tonumber(c[4]) or 1) < 0.995 then
-          note(T("the icon is see-through, so while the aura is there your own icon shows through the one the game draws"))
-        end
+        local function Clear(l) return (tonumber(List(l.set.color and l.set.color.value or data.color)[4]) or 1) < 0.995 end
+        local shines = sides.dimmed or Range(off) < 0.995 or Clear(off)
+        for _, l in ipairs(looks) do shines = shines or Clear(l) end
+        if shines then note(T("the icon is see-through, so while the aura is there your own icon shows through the one the game draws")) end
         note(T("'Alpha' cannot go below the one without the aura here, as your own icon has to stay beneath the one the game draws: it shows what something else gives it (such as 'In Combat', another trigger or custom code)"))
       elseif see then note(T("the icon is see-through, so while the aura is there your own icon shows through the one the game draws")) end
     end
 
+    -- the changes of condition ci, and of the others with the very same check, which are on and off with it (none of them in a chain)
+    local function SameCheck(a, b)
+      a, b = List(a), List(b)
+      for _, k in ipairs({ "trigger", "variable", "op", "value" }) do if tostring(a[k]) ~= tostring(b[k]) then return false end end
+      local x, y = List(a.checks), List(b.checks)
+      for k = 1, math.max(#x, #y) do if not SameCheck(x[k], y[k]) then return false end end
+      return true
+    end
+    local function Together(ci)
+      local list = {}
+      local function Alone(k) return chains[k] ~= chains[k - 1] and chains[k] ~= chains[k + 1] end
+      for cj, c in ipairs(conds) do
+        if cj == ci or Alone(cj) and Alone(ci) and SameCheck(List(c).check, List(conds[ci]).check) then
+          for _, chg in ipairs(changes(c)) do list[#list + 1] = chg end
+        end
+      end
+      return list
+    end
     -- what something else changes and the game's drawing does not follow: on the live icon, and on what is a still copy without the aura too
     for _, l in ipairs(all) do
       for id, s in pairs(l.set) do
@@ -1072,15 +1132,24 @@ do
           local still = key and key ~= Engine.SUB_SWITCH[subs[i].type] or not i and sides.offs[0]
           -- (or the aura's time or stacks in a text of WeakAuras' own, which has none to write)
           local bare = key == "text_text" and Trim(e[2]) ~= "" and not Engine.OwnWords(data, e[2]) and not Engine.Same(e[2], s.value)
-          local own, given = false, nil                                      -- (switched on with words of its own: WeakAuras' own text then)
-          for _, chg in ipairs((key == "text_text" and not bare or key == "text_visible" and e[2]) and not sides.split[i] and changes(conds[e[1]]) or {}) do
+          local lit = key == "text_visible" and e[2]
+          local own, given, words = false, nil, nil                          -- (switched on with words of its own: WeakAuras' own text then)
+          for _, chg in ipairs((key == "text_text" and not bare or lit) and not sides.split[i] and Together(e[1]) or {}) do
             local p = List(chg).property
             if p == ("sub.%d.text_visible"):format(i) then own = chg.value end
-            if p == ("sub.%d.text_text"):format(i) and Engine.OwnWords(data, chg.value) then given = Trim(chg.value) end
+            if p == ("sub.%d.text_text"):format(i) then
+              words = chg.value
+              if Engine.OwnWords(data, words) then given = Trim(words) end
+            end
           end
           own = own and (given or key == "text_text")
           if own and given and sides.alpha then dim[T("the text '%s'"):format(given)] = true end
-          if bare or (not own and not Engine.Same(e[2], s.value) and (not i or sides.split[i] or sides.game[i]) and (still or l ~= off)) then
+          if i and only[i] and (lit or key == "text_text") then
+            -- (switched on by something else alone, maybe with words of its own: of 'Left: %p' WeakAuras shows the words)
+            words = key == "text_text" and e[2] or words or List(off.set[("sub.%d.text_text"):format(i)]).value or subs[i].text_text
+            if Engine.WordsWithout(data, mine, words) then wordy[T("the text '%s'"):format((Trim(words):gsub("|", "||")))] = true
+            elseif lit and not own then hidden["'" .. tostring(Engine.PropName(data, id) or id) .. "'"] = true end
+          elseif bare or (not own and not Engine.Same(e[2], s.value) and (not i or sides.split[i] or sides.game[i]) and (still or l ~= off)) then
             (bare and not (sides.split[i] or sides.game[i]) and empty or still and lost or hidden)["'" .. tostring(Engine.PropName(data, id) or id) .. "'"] = true
           end
         end
@@ -1093,12 +1162,13 @@ do
       if #list > 0 then note(text:format(#list < 2 and list[1] or table.concat(list, ", ", 1, #list - 1) .. T(" and ") .. list[#list])) end
     end
     say(cannot, T("%s cannot follow the aura: with the aura you see the same as without it"))
-    say(unread, T("%s cannot follow the aura: the game draws no text that is turned, stands more than 150 px away or has other values than %%p, %%t, %%s, %%n and %%i. With the aura you see the same as without it"))
-    say(coded, T("%s cannot follow the aura, as the display's custom code may change it: with the aura you see the same as without it"))
-    say(named, T("%s cannot follow the aura, as its name is the one of another trigger (see 'Dynamic Information'): with the aura you see the same as without it"))
-    say(half, T("of %s you see only the aura's time or stacks, no other words: the game draws none that are turned, stand more than 150 px away or may be changed by the display's custom code"))
+    say(unread, T("%s cannot follow the aura: the game draws no text that is turned, stands more than 150 px away or has other values than this aura's %%p, %%t, %%s, %%n and %%i. With the aura you see the same as without it"))
+    say(coded, T("%s cannot follow the aura, as the display's custom code may change such a text: with the aura you see the same as without it"))
+    say(named, T("%s cannot follow the aura, as the name and the icon are those of another trigger here (see 'Dynamic Information'): with the aura you see the same as without it"))
+    say(half, T("of %s you see only the aura's time or stacks, no other words: the game draws none that are turned, more than 150 px away, changed by custom code or with other values than this aura's %%p, %%t, %%s, %%n and %%i"))
+    say(over, T("what WeakAuras writes in %s without the aura stays while the aura is there, under the aura's time or stacks: use two texts at two places"))
     if blind then
-      note(T("a condition asks for this aura and for something else at once (such as 'In Combat' or another trigger): while the aura is there it does nothing. For another look, duplicate the display and let that trigger or the Load tab decide which one shows"))
+      note(T("a condition asks for this aura and for something else at once (such as 'In Combat', also by an Else If): while the aura is there it does nothing. For another look, duplicate the display and let the Load tab or another trigger decide which one shows"))
     end
     local grows = Main(data, "use_scale")
     for ci, c in ipairs(conds) do
@@ -1112,8 +1182,10 @@ do
     end
     say(hidden, T("something else (such as 'In Combat') changes %s too: you will not see that while the aura is there"))
     say(lost, T("something else (such as 'In Combat') changes %s too: you will not see that at all"))
+    say(wordy, T("something else (such as 'In Combat') switches %s on: you see the words only, as WeakAuras does not have the aura's time and stacks on a display the game draws"))
     say(empty, T("a condition on something else than this aura gives %s the aura's time or stacks. WeakAuras does not have them on a display the game draws, so they stay empty there"))
-    say(dim, T("WeakAuras draws %s itself, as bright with the aura as without it"))
+    say(dim, most > 0 and T("WeakAuras draws %s itself, as bright with the aura as without it")
+      or T("WeakAuras draws %s itself, as bright with the aura as without it: at alpha 0 here, so you will not see that at all"))
 
     if not need then sides.idle = true; return sides end
     -- for the display's signature: all of the above that is drawn
@@ -4696,7 +4768,8 @@ do
           if words == "" then return nil end
           if not always and place ~= "frame" then return "label", words, not given and DrawnIfOn(data, i, plan) end
         elseif key == "text_text" and Engine.ReadsAuraOnly(data, nil, chg.value) then
-          return (place == "packed" or place == "sorted" or place == "frame") and "lost" or "empty", name
+          -- (on a display for a missing aura alone it is empty in WeakAuras too)
+          return (place == "packed" or place == "sorted" or place == "frame") and "lost" or (live or several) and "empty" or nil, name
         end
       elseif sub.type == "subborder" then
         if not always then
@@ -7701,7 +7774,7 @@ do
   -- On Unload, On Show, On Hide), the custom text function, the custom triggers and untriggers, and the animations' custom
   -- functions. plan: the display's whole plan.
   -- icon: asked for the icon itself (its colour, grey, crop or picture) instead: not state.icon, nor a text's own :Color(.
-  local ICON_CODE = { "region%.icon", "%.icon%s*:", "[^%]]:Color%(", ":ColorAnim%(", "[%w_]:SetDesaturated%(", "[%w_]:SetZoom%(" }
+  local ICON_CODE = { "region%.icon", ":SetIcon%w*%(", "%.icon%s*:", "[^%]]:Color%(", ":ColorAnim%(", "[%w_]:SetDesaturated%(", "[%w_]:SetZoom%(" }
   function Engine.CodeTouchesSubs(data, plan, icon)
     if type(data) ~= "table" then return false end
     local function hit(s)
@@ -13020,8 +13093,19 @@ do
       Engine.PrepareStandby()              -- the frames of what may load in the next fight
     end)
     -- A renamed group is drawn anew under its new name (WeakAuras has added it already). What it had under the old one goes: nothing
-    -- asks for that again.
-    Private.callbacks:RegisterCallback("Rename", function(_, _, old)
+    -- asks for that again. A renamed child keeps its place in the rows that stand until they are planned anew, which waits while auras
+    -- are secret: Dyn.GateLinks asks for each by its name. The place of a deleted one that had the new name before goes to a key
+    -- WeakAuras loads nothing under, so it stays shut.
+    Private.callbacks:RegisterCallback("Rename", function(_, _, old, new)
+      local gone = {}
+      for _, st in pairs(states) do
+        local gp = st.gp
+        for i, id in ipairs(gp.ids) do if id == old then gp.ids[i] = new end end
+        for _, t in ipairs({ st.links, st.lg, st.hg or {}, gp.unitAt or {}, gp.spells or {} }) do
+          if t[old] ~= nil then t[gone], t[new], t[old] = t[new], t[old], nil end
+        end
+        if gp.tpl == old then gp.tpl = new end
+      end
       GiveUp(old)
       lastSig[old] = nil
       if Dyn.members then Dyn.members[old] = nil end
