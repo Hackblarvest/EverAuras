@@ -601,6 +601,9 @@ local function Problems(f)
   return out
 end
 
+-- The game versions this EverAuras was made for, by their interface numbers: 1.60.1 and 1.60.2.
+local MADE_FOR = { [16001] = true, [16002] = true }
+
 function C.Print(r, full)
   local version, build, toc = C.Build()
   local n, broken = EngineCounts()
@@ -610,8 +613,8 @@ function C.Print(r, full)
     Say(T("blind in combat: %d of %s (/ea blind lists them and says why)."):format(r.blind, r.scope))
   end
   if WA.IsForever and not WA.IsForever() then Say(T("|cffff9933This client is not WoW: Forever.|r")) end
-  if toc ~= 16001 then
-    Say(T("|cffff9933This game build has interface %d; EverAuras was made for 16001.|r"):format(toc))
+  if not MADE_FOR[toc] then
+    Say(T("|cffff9933This game build has interface %d; this EverAuras was made for 16001 and 16002.|r"):format(toc))
   end
   for _, f in ipairs(r.features) do
     local probs = Problems(f)

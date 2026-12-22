@@ -84,8 +84,11 @@ done
 
 echo "== interface version + packager tokens"
 today=$(date +%Y-%m-%d)
+# Forever's own: 1.60.1 and 1.60.2.
 for t in release/*/*.toc; do
-  grep -q '^## Interface:.*16001' "$t" || sed -i -E 's/^(## Interface: [0-9, ]+)$/\1, 16001/' "$t"
+  for v in 16001 16002; do
+    grep -q "^## Interface:.*$v" "$t" || sed -i -E "s/^(## Interface: [0-9, ]+)\$/\1, $v/" "$t"
+  done
 done
 grep -rlE '@project-version@|@build-time@|@project-date-iso@|@project-abbreviated-hash@' release \
   --include=*.lua --include=*.xml --include=*.toc | while read -r f; do
