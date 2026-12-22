@@ -6,9 +6,9 @@
   *Remaining Duration* now work on them: Slice and Dice grey and faint while it is down, bright while it is up, and red
   and glowing for its last 3 seconds; a glow until you cast a buff; another colour by its stacks. They can change the
   colour, *Desaturate*, the alpha, the zoom, the icon, the glow, the border and the sub-texts, and can be combined
-  (*All of*, *Any of*, *Else If*), with up to four looks while the aura is there. Until now the look for a missing aura
-  stayed on all the time (an icon dimmed to 40% stayed dim), and the one for a present aura never came. The *Display*
-  tab says what is drawn and names what is not (a size, a position, a sound).
+  (*All of*, *Any of*, *Else If*), with up to four looks while the aura is there. Until now the alpha, texts, glow and
+  border for a missing aura stayed on all the time (an icon dimmed to 40% stayed dim), and the look for a present aura
+  never came. The *Display* tab says what is drawn and names what is not (a size, a position, a sound).
 - **So conditions that did nothing until now do what they say.** If an *Always* icon of yours looks different after the
   update, look at its *Conditions* tab.
 - **Outside of fights, sounds play only when the aura really comes or goes.** The game takes a renewed aura for one that
