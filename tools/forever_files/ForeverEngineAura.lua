@@ -1206,7 +1206,7 @@ do
     say(coded, T("%s cannot follow the aura, as the display's custom code may change such a text: with the aura you see the same as without it"))
     say(named, T("%s cannot follow the aura, as the name and the icon are those of another trigger here (see 'Dynamic Information'): with the aura you see the same as without it"))
     say(half, T("of %s you see only the aura's time or stacks, no other words: the game draws none that are turned, more than 150 px away, changed by custom code or with other values than this aura's %%p, %%t, %%s, %%n and %%i"))
-    say(most > 0 and over or {}, T("what WeakAuras writes in %s without the aura stays while the aura is there, under the aura's time or stacks: use two texts at two places"))
+    say(most > 0 and over or {}, T("what WeakAuras writes in %s without the aura stays while the aura is there, at the same place as the aura's time or stacks: use two texts at two places"))
     if blind then
       note(T("a condition asks for this aura and for something else at once (such as 'In Combat', also by an Else If): while the aura is there it does nothing. For another look, duplicate the display and let the Load tab or another trigger decide which one shows"))
     end
