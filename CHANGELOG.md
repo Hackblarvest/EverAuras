@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (unreleased)
+## 1.5.0 (2026-12-30)
 
 - **Filters and conditions on health, mana, rage, focus and energy work, in combat too.** The game keeps these amounts
   secret from addons at all times, your own too. So a filter on health was skipped (a "LOW HEALTH" display showed all
