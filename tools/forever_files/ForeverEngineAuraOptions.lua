@@ -32,28 +32,31 @@ table.insert(OptionsPrivate.registerRegions, function()
     group.foreverPowerHeader = { type = "header", order = base, name = T("Power (WoW: Forever)") }
     group.foreverPowerNote = {
       type = "description", order = base + 0.01, width = WA.doubleWidth, fontSize = "medium",
-      name = T("The game keeps resources such as mana, rage and energy secret from addons, also out of combat. With these options the game compares them itself, so they work in combat too."),
+      name = T("The game keeps resources such as mana, rage and energy secret from addons, also out of combat. With these options the game compares them itself, so they work in combat too. So do the filters of a Power trigger, and conditions on it."),
     }
     group.foreverPowerHide = {
       type = "toggle", order = base + 0.02, width = WA.normalWidth,
       name = T("Hide by the resource"),
-      desc = T("Hides the display while the chosen resource is full, or at / above a threshold, or below it (choose below). For example a 'LOW MANA' text hidden at or above 20%."),
+      desc = function()
+        return T("Hides the display while the chosen resource is full, or at / above a threshold, or below it (choose below). For example a 'LOW MANA' text hidden at or above 20%.")
+          .. (Engine.HasTooltip(data) and "\n\n" .. T("Its tooltip comes up under the mouse also while the resource hides it.") or "")
+      end,
       get = function() return data.foreverPowerHide == true end,
-      set = function(_, v) data.foreverPowerHide = v and true or false; redo() end,
+      set = function(_, v) data.foreverPowerHide, data.foreverPowerVer = v and true or false, 1; redo() end,       -- (Ver: ForeverImport.lua, SettlePowerHide)
     }
     group.foreverPowerHideMode = {
       type = "select", order = base + 0.021, width = WA.normalWidth,
       name = T("Hide"),
       values = { full = T("While full"), above = T("At or above the threshold"), below = T("Below the threshold") },
       get = function() return data.foreverPowerHideMode or "full" end,
-      set = function(_, v) data.foreverPowerHideMode, data.foreverPowerHideStrict = v, nil; redo() end,
+      set = function(_, v) data.foreverPowerHideMode, data.foreverPowerHideStrict, data.foreverPowerVer = v, nil, 1; redo() end,
       hidden = function() return not data.foreverPowerHide end,
     }
     group.foreverPowerHideAt = {
       type = "range", order = base + 0.022, width = WA.normalWidth,
       name = T("Hide threshold (%)"), min = 1, max = 99, step = 1,
       get = function() return tonumber(data.foreverPowerHideAt) or 20 end,
-      set = function(_, v) data.foreverPowerHideAt, data.foreverPowerHideStrict = v, nil; WA.Add(data) end,
+      set = function(_, v) data.foreverPowerHideAt, data.foreverPowerHideStrict, data.foreverPowerVer = v, nil, 1; WA.Add(data) end,
       hidden = function() return not data.foreverPowerHide or (data.foreverPowerHideMode or "full") == "full" end,
     }
     group.foreverPowerColor = {
@@ -104,8 +107,8 @@ table.insert(OptionsPrivate.registerRegions, function()
     }
   end
 
-  -- Engine section (status, opt-out, range gate) for Icons, Progress Bars, Progress Textures, Textures, Texts.
-  local function AddEngineOptions(group, data)
+  -- Engine section (status, opt-out, range gate) for Icons, Progress Bars, Progress Textures, Textures, Texts. An Empty Base Region has the status alone.
+  local function AddStatus(group, data)
     group.foreverEngineHeader = {
       type = "header", order = 100.1,
       name = T("Engine-driven aura (WoW: Forever)"),
@@ -114,6 +117,9 @@ table.insert(OptionsPrivate.registerRegions, function()
       type = "description", order = 100.2, width = WA.doubleWidth, fontSize = "medium",
       name = function() return (Engine.Explain(data)) end,
     }
+  end
+  local function AddEngineOptions(group, data)
+    AddStatus(group, data)
     group.foreverEngine = {
       type = "toggle", order = 100.3, width = WA.doubleWidth,
       name = T("Let the game engine draw this aura"),
@@ -237,7 +243,7 @@ table.insert(OptionsPrivate.registerRegions, function()
     end
   end
 
-  for _, rt in ipairs({ "progresstexture", "texture", "text", "stopmotion", "model" }) do
+  for _, rt in ipairs({ "progresstexture", "texture", "text", "stopmotion", "model", "empty" }) do
     local texOptions = Private.regionOptions and Private.regionOptions[rt]
     if texOptions and texOptions.create and not texOptions.foreverEngineWrapped then
       texOptions.foreverEngineWrapped = true
@@ -246,7 +252,7 @@ table.insert(OptionsPrivate.registerRegions, function()
         local options = origTexCreate(id, data)
         local group = type(options) == "table" and options[rt]
         if type(group) == "table" then
-          AddEngineOptions(group, data)
+          (rt == "empty" and AddStatus or AddEngineOptions)(group, data)
           if rt == "progresstexture" or rt == "texture" or rt == "text" then AddPowerOptions(group, data, 101) end
         end
         return options

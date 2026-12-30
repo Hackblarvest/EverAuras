@@ -119,6 +119,92 @@ BUFFTRIGGER2_HUNKS = [
 # wrong while the game keeps a value secret. Upstream now covers the rest on Forever itself (queued spells
 # 034d0c5, Spell Usable in combat bf5f5b3, %p on secret durations 7584179).
 PROTOTYPES_HUNKS = [
+    # Health and resources compared by the game (ForeverCompare.lua). Upstream hides the Health trigger's filters on the amount and skips
+    # those that were saved, offers no condition on it, and says of Power that its filters cannot match while it is secret.
+    ('    progressType = "static",\n    progressConditions = false,\n',
+     '    progressType = "static", -- Forever: with conditions on it, which the game compares\n'),
+    ('        text = L["Health is always secret, so advanced computations are not possible."],\n',
+     '        text = "The game keeps health secret from addons, for every unit and at all times. Filters and conditions on it work all the same: the game compares the amount itself, and shows, hides or colours the display by it. What it cannot do for this display is on the Display tab.",\n'),
+    ('      -- Health amounts are display sources only, including on imported triggers\n'
+     '      -- that still have numeric filters saved from older versions.\n'
+     '      {\n'
+     '        name = "health",\n'
+     '        display = L["Health"],\n'
+     '        type = "number",\n'
+     '        init = "UnitHealth(unit, false)",\n'
+     '        store = true,\n'
+     '        hidden = true,\n'
+     '        test = "true",\n',
+     '      -- Forever: health is always secret, and the game compares it (ForeverCompare.lua). An amount it cannot compare lets the\n'
+     '      -- display show, as without the filter.\n'
+     '      {\n'
+     '        name = "health",\n'
+     '        desc = "The game compares the amount, and the display shows only while this holds. It needs the unit\'s maximum for that, which it keeps secret for creatures: use Health (%) for them.",\n'
+     '        display = L["Health"],\n'
+     '        type = "number",\n'
+     '        init = "UnitHealth(unit, false)",\n'
+     '        store = true,\n'
+     '        conditionType = "number",\n'
+     '        multiEntry = {\n'
+     '          operator = "and",\n'
+     '          limit = 2\n'
+     '        },\n'),
+    ('        init = "UnitHealthPercent(unit, false, CurveConstants.ScaleTo100)",\n'
+     '        store = true,\n'
+     '        hidden = true,\n'
+     '        test = "true",\n',
+     '        init = "UnitHealthPercent(unit, false, CurveConstants.ScaleTo100)",\n'
+     '        store = true,\n'
+     '        desc = "The game compares it, and the display shows only while this holds.", -- Forever\n'
+     '        conditionType = "number",\n'
+     '        multiEntry = {\n'
+     '          operator = "and",\n'
+     '          limit = 2\n'
+     '        },\n'),
+    ('        init = "UnitHealthMissing(unit, false)",\n'
+     '        store = true,\n'
+     '        hidden = true,\n'
+     '        test = "true",\n',
+     '        init = "UnitHealthMissing(unit, false)",\n'
+     '        store = true,\n'
+     '        desc = "The game compares the amount, and the display shows only while this holds. It needs the unit\'s maximum for that, which it keeps secret for creatures: use Health (%) for them.", -- Forever\n'
+     '        conditionType = "number",\n'
+     '        multiEntry = {\n'
+     '          operator = "and",\n'
+     '          limit = 2\n'
+     '        },\n'),
+    ('        name = "maxhealth",\n'
+     '        display = L["Max Health"],\n'
+     '        type = "number",\n'
+     '        init = "total",\n'
+     '        store = true,\n'
+     '        hidden = true,\n'
+     '        test = "true",\n',
+     '        name = "maxhealth",\n'
+     '        desc = "The game keeps it secret for creatures: this filter lets them through, whatever their maximum is.", -- Forever\n'
+     '        display = L["Max Health"],\n'
+     '        type = "number",\n'
+     '        init = "total",\n'
+     '        store = true,\n'
+     '        conditionType = "number",\n'
+     '        multiEntry = {\n'
+     '          operator = "and",\n'
+     '          limit = 2\n'
+     '        },\n'),
+    (' .. "\\n\\n" .. L["When power is secret, it can still be displayed, but filters cannot check its amount. Leave those filters unchecked to display power."],\n',
+     ' .. "\\n\\nWhile it is secret, the game itself compares it for the filters and the conditions, and shows, hides or colours the display by it. What it cannot do for this display is on the Display tab.", -- Forever\n'),
+    ('        name = "power",\n'
+     '        desc = "|cffffd200" .. L["Secret values"] .. "|r\\n" .. L["When power is secret, this filter cannot match. Leave it unchecked to display power without checking its amount."],\n',
+     '        name = "power",\n'
+     '        desc = "|cffffd200" .. L["Secret values"] .. "|r\\nWhile it is secret, the game compares the amount, and the display shows only while this holds. It does that for you, your pet and the players of your group: for other units use Power (%).", -- Forever\n'),
+    ('        name = "percentpower",\n'
+     '        desc = "|cffffd200" .. L["Secret values"] .. "|r\\n" .. L["When power is secret, this filter cannot match. Leave it unchecked to display power without checking its amount."],\n',
+     '        name = "percentpower",\n'
+     '        desc = "|cffffd200" .. L["Secret values"] .. "|r\\nWhile it is secret, the game compares it, and the display shows only while this holds.", -- Forever\n'),
+    ('        name = "deficit",\n'
+     '        desc = "|cffffd200" .. L["Secret values"] .. "|r\\n" .. L["When power is secret, this filter cannot match. Leave it unchecked to display power without checking its amount."],\n',
+     '        name = "deficit",\n'
+     '        desc = "|cffffd200" .. L["Secret values"] .. "|r\\nWhile it is secret, the game compares the amount, and the display shows only while this holds. It does that for you, your pet and the players of your group: for other units use Power (%).", -- Forever\n'),
     # Global Cooldown in a fight, with the GenericTrigger.lua hunks: while the game keeps its times secret the trigger goes by its
     # duration object, which draws it. There is no time to compare then, so a condition on the time left does not match.
     ('        local duration, expirationTime, name, icon = M33kAuras.GetGCDInfo()\n'
@@ -498,6 +584,47 @@ OPTIONS_HUNKS = {
 # Core addon. (Upstream's own Forever load-argument list, 4005346, replaced our BuildLoadArgs; the devtest
 # test_load_args.py checks it against the load prototype.)
 CORE_HUNKS = {
+    # A colour or a grey that hangs on an amount the game keeps secret is a number of the game's (ForeverCompare.lua): 0 to 1 for the grey, which
+    # SetDesaturation takes. (Icon.lua takes numbers itself.)
+    "M33kAuras/BaseRegions/Texture.lua": [
+        ('  SetDesaturated = function(self, b)\n    self.texture:SetDesaturated(b)\n',
+         '  SetDesaturated = function(self, b)\n    if type(b) == "number" then self.texture:SetDesaturation(b) return end -- Forever: how grey, a number of the game\'s\n    self.texture:SetDesaturated(b)\n'),
+    ],
+    "M33kAuras/BaseRegions/StopMotion.lua": [
+        ('  SetDesaturated = function(self, b)\n    self.texture:SetDesaturated(b)\n',
+         '  SetDesaturated = function(self, b)\n    if type(b) == "number" then self.texture:SetDesaturation(b) return end -- Forever: how grey, a number of the game\'s\n    self.texture:SetDesaturated(b)\n'),
+    ],
+    "M33kAuras/BaseRegions/LinearProgressTexture.lua": [
+        ('  SetDesaturated = function(self, desaturate)\n    self.texture:SetDesaturated(desaturate)\n',
+         '  SetDesaturated = function(self, desaturate)\n    if type(desaturate) == "number" then self.texture:SetDesaturation(desaturate) return end -- Forever: how grey, a number of the game\'s\n    self.texture:SetDesaturated(desaturate)\n'),
+    ],
+    "M33kAuras/BaseRegions/CircularProgressTexture.lua": [
+        ('    for i = 1, 3 do\n      self.textures[i]:SetDesaturated(desaturate)\n    end\n',
+         '    for i = 1, 3 do\n      if type(desaturate) == "number" then self.textures[i]:SetDesaturation(desaturate) -- Forever: how grey, a number of the game\'s\n      else self.textures[i]:SetDesaturated(desaturate) end\n    end\n'),
+    ],
+    "M33kAuras/RegionTypes/ProgressTexture.lua": [
+        ('    if self.secretProgress then\n      self.secretTexture:SetDesaturated(b)\n    else\n',
+         '    if self.secretProgress then\n      if type(b) == "number" then self.secretTexture:SetDesaturation(b) else self.secretTexture:SetDesaturated(b) end -- Forever: how grey, a number of the game\'s\n    else\n'),
+        ('    texture:SetDesaturated(self.desaturateForeground)\n    self:UpdateSecretColor()\n',
+         '    if type(self.desaturateForeground) == "number" then texture:SetDesaturation(self.desaturateForeground) -- Forever: see SetForegroundDesaturated\n    else texture:SetDesaturated(self.desaturateForeground) end\n    self:UpdateSecretColor()\n'),
+    ],
+    # A child that the game hides by a filter on health or a resource counts as shown (ForeverCompare.lua, C.Grow). It takes none of the places of
+    # 'Limit', and a group's border and background do not come up for such children alone.
+    "M33kAuras/RegionTypes/DynamicGroup.lua": [
+        ('  region.growFunc, region.growOn = createGrowFunc(data)\n',
+         '  region.growFunc, region.growOn = createGrowFunc(data)\n'
+         '  if Private.ForeverCompare then region.growFunc = Private.ForeverCompare.Grow(data, region.growFunc, createGrowFunc) end -- Forever: children only the game sees\n'),
+        ('      if numVisible > 0 then\n        self:Show()\n',
+         '      if numVisible > 0 then\n        self:Show()\n'
+         '        if data.border and not data.useAnchorPerUnit and Private.ForeverCompare then -- Forever: not for children only the game sees\n'
+         '          self.background:SetShown(not Private.ForeverCompare.OnlyMaybe(self.sortedChildren))\n'
+         '        end\n'),
+    ],
+    "M33kAuras/RegionTypes/Group.lua": [
+        ('        -- Show border if child is visible\n        if childVisible then\n',
+         '        -- Show border if child is visible (Forever: not for children only the game sees)\n'
+         '        if childVisible and not (Private.ForeverCompare and Private.ForeverCompare.GroupMaybe(data)) then\n'),
+    ],
     # The marks in the options' list: GetAllWarnings gives one message per severity, on a group's row the first child's. The engine
     # puts its own together from all of them (ForeverEngineAura.lua).
     "M33kAuras/AuraWarnings.lua": [
@@ -834,6 +961,21 @@ end
         # whose cooldown runs, when the spell's own ends under a global cooldown: that is no reason to forget that it was on cooldown.
         ('      self.readyState[id] = isReady\n',
          '      if isReady ~= nil then self.readyState[id] = isReady end -- Forever: not known for a moment, then ready: that is an end too\n'),
+        # A filter on health or a resource that the game compares lets the secret amount through: the display's alpha says the rest
+        # (ForeverCompare.lua, C.Open: which filters of which trigger). An amount that can be read is compared as ever.
+        ('  elseif (arg.type == "number") then\n    return "(".. name .." and not',
+         '  elseif (arg.type == "number") then\n'
+         '    local compare = Private.ForeverCompare and Private.ForeverCompare.open -- Forever: secret, and the game compares it\n'
+         '    -- (a game that was running while the addon was updated has no such file yet: a filter on health lets the display show there, as before)\n'
+         '    if compare and compare[name] or trigger.event == "Health" and M33kAuras.IsForever() and not Private.ForeverCompare then\n'
+         '      return "(issecretvalue(" .. name .. ") or " .. name .. " and " .. name .. (operator or "==") .. (number or 0) .. ")"\n'
+         '    end\n'
+         '    return "(".. name .." and not'),
+        ('            triggerFuncStr = ConstructFunction(prototype, trigger);\n            statesParameter = prototype.statesParameter;\n',
+         '            if Private.ForeverCompare then Private.ForeverCompare.Open(data, triggernum) end -- Forever: see singleTest\n'
+         '            triggerFuncStr = ConstructFunction(prototype, trigger);\n'
+         '            if Private.ForeverCompare then Private.ForeverCompare.Open() end\n'
+         '            statesParameter = prototype.statesParameter;\n'),
         # The watcher that tells unit triggers (Unit Characteristics, Health, Power, Cast, Threat) that the target, the focus or a
         # nameplate is another unit now goes by the GUID, which the game keeps secret for creatures in dungeons and raids
         # (SecretWhenUnitIdentityRestricted). It gave up there: what was shown of the last target stayed until some event of the
@@ -940,11 +1082,23 @@ end
         # ... and the time the condition is checked again at
         ('      recheckCode = "  nextTime = state[" .. trigger .. "] " .. andNotPaused\n',
          '      recheckCode = "  nextTime = state[" .. trigger .. "] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever: see above\n'),
-        # A 'Show On: Always' icon with one alpha without the aura and another with it works out the second again after every run of its
-        # conditions (Private.ForeverConditions, ForeverEngineAura.lua): the first may be the same as before.
+        # 'Health (%) > 0' and the like count as met while the health is secret: for what the game cannot do, a condition with one goes by the rest
+        # of its checks (ForeverCompare.lua, C.Alive)
+        ('                  .. op .. v;\n      end\n    elseif (cType == "timer" and value and op) then\n',
+         '                  .. op .. v;\n'
+         '          if Private.ForeverCompare then check = Private.ForeverCompare.Alive(data, input, stateCheck, check) end -- Forever: health above 0\n'
+         '      end\n    elseif (cType == "timer" and value and op) then\n'),
+        # Health and resources: the game compares them, by what these checks answer to a stand-in with plain amounts (ForeverCompare.lua). They
+        # are what stands in ret between the 'if' and here.
+        ('  table.insert(ret, table.concat(recheckCode))\n',
+         '  if Private.ForeverCompare then Private.ForeverCompare.Tests(data, ret) end -- Forever: the checks, for amounts the game compares\n'
+         '  table.insert(ret, table.concat(recheckCode))\n'),
+        # After every run of a display's conditions the game is asked again (also where it has none, but a filter on such an amount). And a
+        # 'Show On: Always' icon with one alpha without the aura and another with it works out the second again: the first may be the same as
+        # before. (Private.ForeverConditions, ForeverEngineAura.lua)
         ('  checkConditions[data.uid] = checkConditionsFunc;\n',
          '  -- Forever: told after every run (ForeverEngineAura.lua)\n'
-         '  checkConditions[data.uid] = checkConditionsFunc and Private.ForeverConditions and Private.ForeverConditions(checkConditionsFunc) or checkConditionsFunc;\n'),
+         '  checkConditions[data.uid] = Private.ForeverConditions and Private.ForeverConditions(checkConditionsFunc, data) or checkConditionsFunc;\n'),
     ],
     "M33kAuras/M33kAuras.lua": [
         # 'Unit Name/Realm' looks the name up in a table. In dungeons and raids the game keeps the names of creatures secret
@@ -1051,7 +1205,8 @@ TOC_HUNKS = [
     ("M33kAuras/M33kAuras.toc", "DiscordList.lua\n", "DiscordList.lua\nForeverEngineAura.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverEngineAura.lua\n", "ForeverEngineAura.lua\nForeverManaRegen.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverManaRegen.lua\n", "ForeverManaRegen.lua\nForeverGate.lua\n"),
-    ("M33kAuras/M33kAuras.toc", "ForeverGate.lua\n", "ForeverGate.lua\nForeverImport.lua\n"),
+    ("M33kAuras/M33kAuras.toc", "ForeverGate.lua\n", "ForeverGate.lua\nForeverCompare.lua\n"),
+    ("M33kAuras/M33kAuras.toc", "ForeverCompare.lua\n", "ForeverCompare.lua\nForeverImport.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverImport.lua\n", "ForeverImport.lua\nForeverGlow.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverGlow.lua\n", "ForeverGlow.lua\nForeverDispelData.lua\n"),
     ("M33kAuras/M33kAuras.toc", "ForeverDispelData.lua\n", "ForeverDispelData.lua\nForeverCheck.lua\n"),
@@ -1064,6 +1219,7 @@ TOC_HUNKS = [
 NEW_FILES = [
     ("ForeverEngineAura.lua", "M33kAuras/ForeverEngineAura.lua"),
     ("ForeverGate.lua", "M33kAuras/ForeverGate.lua"),
+    ("ForeverCompare.lua", "M33kAuras/ForeverCompare.lua"),
     ("ForeverImport.lua", "M33kAuras/ForeverImport.lua"),
     ("ForeverManaRegen.lua", "M33kAuras/ForeverManaRegen.lua"),
     ("ForeverGlow.lua", "M33kAuras/ForeverGlow.lua"),
@@ -1090,6 +1246,16 @@ CHECKS = {
         "missingCountFuncs[info.matchCountFunc]",
         "-- Forever: a display on this one member is asked again too, as the member may just have left\n        if unitExistScanFunc[unit] then"],
     "M33kAuras/Prototypes.lua": ["local durationObject = M33kAuras.GetGCDDurationObject()",
+        '    progressType = "static", -- Forever: with conditions on it, which the game compares\n',
+        'text = "The game keeps health secret from addons, for every unit and at all times. Filters and conditions',
+        "-- Forever: health is always secret, and the game compares it (ForeverCompare.lua)",
+        'desc = "The game compares it, and the display shows only while this holds.", -- Forever',
+        'use Health (%) for them.", -- Forever',
+        'desc = "The game keeps it secret for creatures: this filter lets them through',
+        "\\nWhile it is secret, the game itself compares it for the filters and the conditions",
+        'name = "power",\n        desc = "|cffffd200" .. L["Secret values"] .. "|r\\nWhile it is secret, the game compares',
+        'name = "percentpower",\n        desc = "|cffffd200" .. L["Secret values"] .. "|r\\nWhile it is secret, the game compares',
+        'name = "deficit",\n        desc = "|cffffd200" .. L["Secret values"] .. "|r\\nWhile it is secret, the game compares',
         'name = "durationObject", -- Forever: the global cooldown while its times are secret',
         "if Private.ExecEnv.IsSpellKnown(spell, pet) then",
         "return Private.ExecEnv.IsSpellKnown(baseSpell, pet)",
@@ -1126,7 +1292,17 @@ CHECKS = {
     "M33kAuras/SubRegionTypes/StopMotion.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
     "M33kAuras/BossMods.lua": ['if (message and message ~= "" and operator and issecretvalue(v.message)) or '],
     "M33kAuras/Conditions.lua": ["stateVariableCheck = stateVariableCheck .. timerSecretCheck\n",
-        '"] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever', "Private.ForeverConditions(checkConditionsFunc)"],
+        '"] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever', "Private.ForeverConditions(checkConditionsFunc, data)",
+        "if Private.ForeverCompare then Private.ForeverCompare.Tests(data, ret) end -- Forever",
+        "Private.ForeverCompare.Alive(data, input, stateCheck, check) end -- Forever"],
+    "M33kAuras/RegionTypes/DynamicGroup.lua": ["Private.ForeverCompare.Grow(data, region.growFunc, createGrowFunc) end -- Forever", "not Private.ForeverCompare.OnlyMaybe(self.sortedChildren)"],
+    "M33kAuras/RegionTypes/Group.lua": ["not (Private.ForeverCompare and Private.ForeverCompare.GroupMaybe(data)) then"],
+    "M33kAuras/BaseRegions/Texture.lua": ['if type(b) == "number" then self.texture:SetDesaturation(b) return end -- Forever'],
+    "M33kAuras/BaseRegions/StopMotion.lua": ['if type(b) == "number" then self.texture:SetDesaturation(b) return end -- Forever'],
+    "M33kAuras/BaseRegions/LinearProgressTexture.lua": ['if type(desaturate) == "number" then self.texture:SetDesaturation(desaturate) return end -- Forever'],
+    "M33kAuras/BaseRegions/CircularProgressTexture.lua": ['if type(desaturate) == "number" then self.textures[i]:SetDesaturation(desaturate) -- Forever'],
+    "M33kAuras/RegionTypes/ProgressTexture.lua": ['if type(b) == "number" then self.secretTexture:SetDesaturation(b) else',
+        'if type(self.desaturateForeground) == "number" then texture:SetDesaturation(self.desaturateForeground) -- Forever'],
     "M33kAuras/M33kAuras.lua": ["local internalVersion = 90\n",
         'if test and arg.init == "arg" and not arg.test then\n          test = "(not issecretvalue("..name..") and "..test..")"\n',
         'if scrubsecretvalues(UnitIsGroupLeader("player")) then -- Forever',
@@ -1144,7 +1320,9 @@ CHECKS = {
         "if fn and _G[name] == nil and overridden[name] == nil then overridden[name] = fn end",
         'overridden["M33k" .. "Auras"] = overridden["M33k" .. "Auras"] or FakeM33kAuras',
         'overridden.ForeverAuras = overridden.ForeverAuras or FakeM33kAuras'],
-    "M33kAuras/GenericTrigger.lua": ["  local foreverGCD = {} -- Forever", "  local foreverCooling = { running = {} } -- Forever",
+    "M33kAuras/GenericTrigger.lua": ["    if compare and compare[name] or trigger.event == \"Health\" and M33kAuras.IsForever() and not Private.ForeverCompare then\n",
+        "            if Private.ForeverCompare then Private.ForeverCompare.Open(data, triggernum) end -- Forever: see singleTest\n",
+        "  local foreverGCD = {} -- Forever", "  local foreverCooling = { running = {} } -- Forever",
         "foreverGCD.object = C_Spell.GetSpellCooldownDuration(GCD_SPELLID)",
         "    if GetTime() - (foreverGCD.sent or 0) > 1 then gcdSpellName, gcdSpellIcon = nil, nil end\n",
         "          foreverGCD.ForgetSpell()\n", "      foreverGCD.ForgetSpell() -- Forever\n",

@@ -96,9 +96,9 @@ C.FEATURES = {
   { name = "Range gate", items = {
       "f:C_Spell.IsSpellInRange", "f:C_Spell.GetSpellIDForSpellIdentifier", "f:C_Spell.SpellHasRange",
       "f:C_SpellBook.IsSpellKnown", "f:C_Timer.NewTicker", "f:C_CurveUtil.EvaluateColorValueFromBoolean" } },
-  { name = "Power gates and resources", items = {
-      "f:UnitPowerPercent", "f:C_CurveUtil.CreateCurve", "v:Enum.LuaCurveType.Linear", "f:C_Secrets.GetPowerTypeSecrecy",
-      "e:UNIT_POWER_FREQUENT", "e:UNIT_MAXPOWER", "e:UNIT_DISPLAYPOWER" } },
+  { name = "Health and resources, compared by the game", items = {
+      "f:UnitHealthPercent", "f:UnitHealthMax", "f:UnitPowerPercent", "f:UnitPowerMax", "f:C_CurveUtil.CreateCurve", "v:Enum.LuaCurveType.Linear",
+      "f:UnitIsDead", "f:C_Secrets.GetPowerTypeSecrecy", "e:UNIT_HEALTH", "e:UNIT_MAXHEALTH", "e:UNIT_POWER_FREQUENT", "e:UNIT_MAXPOWER", "e:UNIT_DISPLAYPOWER" } },
   { name = "Spells, ranks and names", items = {
       "f:C_SpellBook.GetNumSpellBookSkillLines", "f:C_SpellBook.GetSpellBookSkillLineInfo",
       "f:C_SpellBook.GetSpellBookItemInfo", "f:C_Spell.GetSpellName", "f:C_Spell.GetSpellInfo",
@@ -604,6 +604,13 @@ end
 -- The game versions this EverAuras was made for, by their interface numbers: 1.60.1 and 1.60.2.
 local MADE_FOR = { [16001] = true, [16002] = true }
 
+-- A game that was running while the addon was updated finds the changed files at /reload, but not one that is new to it, as ForeverCompare.lua is in 1.5. Displays go on
+-- as before the update then, and what needs that file starts with the next start of the game.
+function C.Restart()
+  if Private.ForeverCompare or WA.IsForever and not WA.IsForever() then return end
+  Say(T("|cffff9933This version of EverAuras has a new file, and the game finds new files only when it starts. Please restart the game: until then, filters and conditions on health, mana, rage, focus and energy do not work.|r If you see this line again after a restart, install EverAuras again."))
+end
+
 function C.Print(r, full)
   local version, build, toc = C.Build()
   local n, broken = EngineCounts()
@@ -613,6 +620,7 @@ function C.Print(r, full)
     Say(T("blind in combat: %d of %s (/ea blind lists them and says why)."):format(r.blind, r.scope))
   end
   if WA.IsForever and not WA.IsForever() then Say(T("|cffff9933This client is not WoW: Forever.|r")) end
+  C.Restart()
   if not MADE_FOR[toc] then
     Say(T("|cffff9933This game build has interface %d; this EverAuras was made for 16001 and 16002.|r"):format(toc))
   end
@@ -716,7 +724,7 @@ ev:SetScript("OnEvent", function(_, event)
   if event == "PLAYER_ENTERING_WORLD" then
     if C.autoDone then return end
     C.autoDone = true
-    if C_Timer and C_Timer.After then C_Timer.After(5, function() pcall(C.Auto) end) else pcall(C.Auto) end
+    if C_Timer and C_Timer.After then C_Timer.After(5, function() pcall(C.Restart); pcall(C.Auto) end) else pcall(C.Auto) end
   elseif event == "PLAYER_REGEN_ENABLED" then
     C.Retry()
   end

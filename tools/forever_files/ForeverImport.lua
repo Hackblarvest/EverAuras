@@ -77,7 +77,7 @@ end
 --  * the class load as "Class and Specialization" with Forever's specs (one per class), which this addon
 --    has switched off on Forever (it uses Class); a load option forever_spec of their own.
 --  * "flow" groups: plain groups (blizzardFlow*) whose children all sit at one point and are laid out
---    in a row by them; Power triggers hidden by a condition on their percentage (secret on Forever).
+--    in a row by them; Power triggers that hide the display by a condition on their percentage.
 --  * later strings (data version 94): more filters on the same trigger - isPriorityAura and isRoleAura, which
 --    this addon has no filter for, and useUnitRoles with unitRoles on group units, which it does have (Filter by
 --    Group Role) but the engine cannot draw in combat - plus sub-elements of types of their own (subcdmdispel,
@@ -393,17 +393,13 @@ local function TranslateFlowGroup(d, lookup, report)
   return true
 end
 
--- "hide at / above (or below) X% of a resource" as a condition on their Power trigger: resource amounts
--- are secret on Forever, so the condition can never be checked here; the power gate (ForeverGate.lua)
--- lets the game compare them instead
+-- "hide at / above (or below) X% of a resource" as a condition on their Power trigger becomes 'Hide by the resource' (Display tab), and SettlePowerHide decides at once
+-- which of the two stays: the option does the work where the game cannot put the condition together with the display's other ones.
 local GATE_REGIONS = { icon = true, aurabar = true, text = true, texture = true, progresstexture = true }
 local GATE_UNITS = { player = true, target = true, focus = true, pet = true }
 local GATE_POWER = { [0] = true, [1] = true, [2] = true, [3] = true }
 local function TranslatePowerHide(d)
-  if not GATE_REGIONS[d.regionType] or d.foreverPowerHide or type(d.conditions) ~= "table"
-     or type(d.triggers) ~= "table" then
-    return false
-  end
+  if not GATE_REGIONS[d.regionType] or d.foreverPowerHide or type(d.conditions) ~= "table" or type(d.triggers) ~= "table" then return end
   for _, c in ipairs(d.conditions) do
     local check, changes = type(c) == "table" and c.check, type(c) == "table" and c.changes
     if type(check) == "table" and check.variable == "percentpower" and type(changes) == "table" and #changes == 1
@@ -419,11 +415,72 @@ local function TranslatePowerHide(d)
         d.foreverPowerHide, d.foreverPowerHideMode, d.foreverPowerHideAt = true, mode, at
         d.foreverPowerHideStrict = (check.op == ">" or check.op == "<=") or nil   -- the threshold itself shows / hides
         d.foreverPowerUnit, d.foreverPowerType = unit, ptype
-        return true
+        return
       end
     end
   end
-  return false
+end
+
+-- Up to 1.4 a condition on a resource never matched here: the import made 'Hide by the resource' of one that hides the display, and players set that option beside
+-- such a condition themselves. Now the game compares the condition too (ForeverCompare.lua), and the display is to look as it did:
+--  * the option is on: a condition that would hide more than it gets the option's threshold. Where a condition says all the option does, the option goes.
+--  * the player has switched it off: the condition loses its Alpha 0, and one line in the chat names the display.
+-- Decided once per display, the first time it is added (foreverPowerVer, which the option's setters write too). Not by a game that was running while the addon was
+-- updated: it does not find a new file at /reload, so nothing is compared before it is started anew (ForeverCheck.lua, Restart).
+local function SettlePowerHide(d)
+  local on, mode = d.foreverPowerHide, d.foreverPowerHideMode or "full"
+  if d.foreverPowerVer or mode == "full" and not on or not Private.ForeverCompare then return end
+  d.foreverPowerVer = 1
+  if type(d.conditions) ~= "table" or type(d.triggers) ~= "table" then return end
+  local Engine = Private.ForeverEngine
+  local judged = Engine.Judge(d)
+  if not judged or judged.no.alpha then return end                       -- (the condition does nothing here either)
+  local hides, last = {}, nil
+  for n, c in ipairs(d.conditions) do
+    for i, change in ipairs(type(c) == "table" and type(c.changes) == "table" and c.changes or {}) do
+      if type(change) == "table" and change.property == "alpha" then
+        last = n                                                         -- (the last condition that has a say in the alpha)
+        local how, named = Engine.BesidePowerHide(d, c.check)
+        if how and tonumber(change.value) == 0 then hides[#hides + 1] = { n = n, i = i, how = how, named = named } end
+      end
+    end
+  end
+  if on then
+    local all = false
+    for _, h in ipairs(hides) do
+      local c = d.conditions[h.n]
+      if h.how == "more" then
+        local strict = mode ~= "full" and d.foreverPowerHideStrict
+        c.check.value = tostring(mode == "full" and 100 or tonumber(d.foreverPowerHideAt) or 20)
+        c.check.op = mode == "below" and (strict and "<=" or "<") or strict and ">" or ">="
+      end
+      -- (not one that got the threshold where another condition may undo it, nor one on whatever resource the unit has)
+      all = all or h.named and (h.how == "same" or h.how == "more" and h.n == last and not c.linked)
+    end
+    if not all then return end
+    d.foreverPowerHide = false
+    if Engine.Judge(d).no.alpha then                                     -- (without the option another number takes its place, and none is left for the condition)
+      d.foreverPowerHide = true
+      return
+    end
+    -- nothing of it stays, as in a display that is imported now: else the import window finds a pack changed that is not
+    d.foreverPowerHideMode, d.foreverPowerHideStrict, d.foreverPowerHideAt, d.foreverPowerVer = "full", nil, 20, nil
+    if not d.foreverPowerColor then d.foreverPowerUnit, d.foreverPowerType = "player", 0 end
+  elseif #hides > 0 then
+    for k = #hides, 1, -1 do
+      local n = hides[k].n
+      local c, behind = d.conditions[n], d.conditions[n + 1]
+      table.remove(c.changes, hides[k].i)
+      -- an 'Else If' behind it was always asked, as this one never matched: it takes its place
+      if type(behind) == "table" and behind.linked and not (c.linked and #c.changes > 0) then
+        behind.linked = c.linked
+        if #c.changes == 0 then table.remove(d.conditions, n) end
+      elseif #c.changes == 0 then
+        c.changes[1] = {}
+      end
+    end
+    if WA.GetData(d.id) == d then Private.ForeverNotePowerHide(d.id) end      -- (one of the player's own, not one that the import window only shows)
+  end
 end
 
 -- Sub-elements of a type this addon does not have: nothing here draws them, and kept they would shift the numbering
@@ -524,7 +581,7 @@ local function AdoptOne(d, report, lookup)
     d.internalVersion = SHARED_STEP
     d.internalVersionM33kAuras = nil
     if type(d.actions) ~= "table" then d.actions = {} end
-    if TranslatePowerHide(d) then report.powerGates = report.powerGates + 1 end
+    TranslatePowerHide(d)
     if type(d.load) == "table" then
       TranslateClassLoad(d.load)
       local fs = d.load.forever_spec
@@ -543,7 +600,7 @@ end
 -- children (before the import's version check), or one aura at PreAdd (quiet). Safe to call on any data.
 function ForeverImport.AdoptForeign(data, children, quiet)
   local report = { auras = 0, triggers = 0, missing = {}, conditions = {}, highlights = 0, specLoads = 0, filters = {},
-                   powerGates = 0, flowKept = 0, subTypes = {}, roleFilters = 0, missingClones = 0 }
+                   flowKept = 0, subTypes = {}, roleFilters = 0, missingClones = 0 }
   -- the import's own auras by id (its children are not saved yet), else the saved ones
   local byId = {}
   if type(data) == "table" and data.id ~= nil then byId[data.id] = data end
@@ -608,10 +665,6 @@ function ForeverImport.AdoptForeign(data, children, quiet)
       msg = msg .. (" %d of their flow group(s) stay plain groups (children on different anchors, or groups inside).")
         :format(report.flowKept)
     end
-    if report.powerGates > 0 then
-      msg = msg .. (" %d display(s) now hide by a resource amount, which the game checks for them (Display tab, Power).")
-        :format(report.powerGates)
-    end
     if report.specLoads > 0 then
       msg = msg .. (" %d aura(s) use their spec load option, which is not here: they load for every spec of their class.")
         :format(report.specLoads)
@@ -671,7 +724,10 @@ WA.PreAdd = function(data, ...)
     pcall(ForeverImport.RemapData, data)
   end
   origPreAdd(data, ...)
-  if type(data) == "table" then pcall(ForeverImport.KeepLostKinds, data) end   -- after WeakAuras' own data steps
+  if type(data) == "table" then                                    -- after WeakAuras' own data steps
+    pcall(ForeverImport.KeepLostKinds, data)
+    pcall(SettlePowerHide, data)
+  end
 end
 
 -- Auras saved by an EverAuras older than its move onto upstream's ruleset loads may still carry the old
@@ -679,20 +735,28 @@ end
 -- it into the Game Mode load option once (CORE hunk in Modernize.lua) and reports each aura here, so an
 -- aura that now loads only on Hardcore (or only off it) is not a silent surprise. One chat line per batch.
 do
-  local pending
-  function Private.ForeverNoteRulesetMigration(id, hardcoreOnly)
-    if not pending then
-      pending = {}
-      C_Timer.After(3, function()
-        local list = pending
-        pending = nil
-        local shown = {}
-        for i = 1, math.min(#list, 8) do shown[i] = list[i] end
-        local more = #list > 8 and (" (+%d)"):format(#list - 8) or ""
-        WA.prettyPrint(("The old Hardcore load check is now the Game Mode load option (Load tab) in: %s%s")
-          :format(table.concat(shown, ", "), more))
-      end)
+  local function Batch(text, most)
+    local pending
+    return function(what)
+      if not pending then
+        pending = {}
+        C_Timer.After(3, function()
+          local list = pending
+          pending = nil
+          local shown = {}
+          for i = 1, math.min(#list, most) do shown[i] = list[i] end
+          WA.prettyPrint(text:format(table.concat(shown, ", ") .. (#list > most and (" (+%d)"):format(#list - most) or "")))
+        end)
+      end
+      pending[#pending + 1] = what
     end
-    pending[#pending + 1] = ("'%s' (%s)"):format(tostring(id), hardcoreOnly and "Hardcore only" or "not Hardcore")
   end
+  local ruleset = Batch("The old Hardcore load check is now the Game Mode load option (Load tab) in: %s", 8)
+  function Private.ForeverNoteRulesetMigration(id, hardcoreOnly)
+    ruleset(("'%s' (%s)"):format(tostring(id), hardcoreOnly and "Hardcore only" or "not Hardcore"))
+  end
+  -- (SettlePowerHide: the condition's Alpha 0 has gone; each of them is named, as its data has changed)
+  local power = Batch("Conditions on mana, rage, focus and energy work now. On these displays you had switched off 'Hide by the resource' (Display tab),"
+    .. " so their condition that hides them by the same resource no longer changes the alpha: %s", 50)
+  function Private.ForeverNotePowerHide(id) power(("'%s'"):format(tostring(id))) end
 end
