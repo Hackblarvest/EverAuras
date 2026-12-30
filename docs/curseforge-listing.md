@@ -56,15 +56,16 @@ Since **1.0**, EverAuras is safe for everyday use: the core is stable, and what 
 - **Range check**: only show an aura while your spell can reach the target (for example Serpent Sting's 8–35 yards).
 - **Cooldowns** with swipe and timer text, icons that grey out while their spell is on cooldown, the global cooldown, and **spell usable** triggers, including reactive abilities such as Overpower or Mongoose Bite.
 - **Casts** of your target, focus or a boss, with name, icon and progress (shown, but not checked: see below).
-- **Resource bars** (mana, rage, energy) with **hide when full** and **colour below a threshold**, and a **"LOW MANA" text** that shows only below X%.
+- **Health, mana, rage, focus and energy in filters and conditions**: "LOW HEALTH" below 35%, an icon while your target is below 20%, a "LOW MANA" text, an icon that is grey until you have the rage for it, in combat too. The game keeps these amounts secret from addons, so EverAuras lets the game do the comparing.
+- **Resource bars** (mana, rage, energy) with **hide when full** and **colour below a threshold**.
 - A **Five Second Rule** timer for mana users.
 - **Spell ranks**: auras set up by name follow your ranks as you level.
-- **Up to date with M33kAuras**: Talent, Game Mode (PvE, PvP, RP, Hardcore), PvP Flagged and On Taxi loads, the Talent Known trigger, Health and Character Stats (shown, but not checked: see below), an encounter browser for Forever's dungeons and raids, and a list of the auras and cooldowns Blizzard keeps readable in combat.
+- **Up to date with M33kAuras**: Talent, Game Mode (PvE, PvP, RP, Hardcore), PvP Flagged and On Taxi loads, the Talent Known trigger, Character Stats (shown, but not checked: see below), an encounter browser for Forever's dungeons and raids, and a list of the auras and cooldowns Blizzard keeps readable in combat.
 - **Imports**: WeakAuras and M33kAuras export strings import as usual, and **ForeverAuras strings import too** (their aura trigger, groups and class loads are translated to EverAuras' own); texture paths from WeakAuras and its forks are pointed at EverAuras' own copy, and custom code that uses old API names (GetItemInfo, GetSpellInfo ...) works on Forever too.
 
 ### What no addon can do on Forever
 
-Some values stay secret from every addon. EverAuras can show most of them, but no addon can check them: health (so no "below 35%" warning so far), which spell another unit is casting and whether it can be interrupted, and, in combat, how long your own cooldowns have left and your stats. In dungeons and raids that goes for the names of creatures too. Custom code that compares such a value cannot work either (for mana, rage and energy EverAuras has options of its own); EverAuras tells you which aura it is, instead of flooding BugSack. The README lists [these values](https://github.com/Hackblarvest/EverAuras#shown-but-not-checked) and [the displays the game cannot draw](https://github.com/Hackblarvest/EverAuras#what-the-engine-does-not-draw).
+Some values stay secret from every addon. EverAuras can show most of them, but no addon can check them: which spell another unit is casting and whether it can be interrupted, and, in combat, how long your own cooldowns have left and your stats. In dungeons and raids that goes for the names of creatures too. Custom code that compares such a value, or health or mana, cannot work either (use WeakAuras' own filters and conditions for those); EverAuras tells you which aura it is, instead of flooding BugSack. The README lists [these values](https://github.com/Hackblarvest/EverAuras#shown-but-not-checked) and [the displays the game cannot draw](https://github.com/Hackblarvest/EverAuras#what-the-engine-does-not-draw).
 
 ### Getting started
 

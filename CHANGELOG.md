@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.5.0 (unreleased)
+
+- **Filters and conditions on health, mana, rage, focus and energy work, in combat too.** The game keeps these amounts
+  secret from addons at all times, your own too. So a filter on health was skipped (a "LOW HEALTH" display showed all
+  the time), one on mana never matched, and conditions on them did nothing. Now EverAuras lets the game do the
+  comparing: a "LOW HEALTH" text below 35%, an icon while your target is below 20%, a mana bar that turns red below
+  20% and is gone while it is full, an icon that is grey until you have the rage for it. They are WeakAuras' own
+  settings, so the auras you have imported do it as they are.
+- The filters are *Health*, *Health (%)*, *Health Deficit* (they are back on the *Trigger* tab), *Power*, *Power (%)*
+  and *Power Deficit*, for you, your pet and the players of your group, the two percentages also for your target and
+  focus, bosses and nameplates. Conditions on them change the alpha, the colours, *Desaturate*, and which texts,
+  borders, glows, ticks and textures of a display show, also inside *All of*, *Any of* and *Else If* and together with
+  *In Combat* and other checks. On a display for an aura, only the alpha and one glow of what the game draws can follow
+  them.
+- **So displays that showed all the time, or never, now do what they say**, and so do conditions that asked for health
+  together with something else and went by the something else alone. If one of yours looks different after the update,
+  look at its *Trigger* and *Conditions* tabs.
+- **If the game was running while you updated, restart it.** This version has a new file, which a `/reload` does not
+  find. Until then filters and conditions on these amounts do nothing yet, and a line in the chat reminds you.
+- EverAuras itself never learns what the game finds. So a display with such a filter is without sounds and messages
+  (sound files for an aura the game draws still play as it comes or goes), its place in a Dynamic Group stays open while
+  it is hidden, and a condition on these amounts cannot change a size or a position or play a sound. The *Display* tab
+  names what does not work on your display and what to do instead, and the README has more under *Health and resources*.
+- *Hide by the resource* beside a condition on *Power (%)* that hides the display by the same resource: only the option
+  worked until now, so your display goes on as you know it. The option's threshold goes into the condition. Where you
+  had switched the option off, the condition no longer hides the display, and one line in the chat names these
+  displays.
+- On a display that shows an aura the game draws, the *Display* tab now also tells what comes out of conditions on
+  *Stacks* or *Remaining Duration* beside others, such as *In Combat*: their alphas are multiplied, an *Else If* between
+  the two does not count, a text that both change follows only one of them, and they cannot make the display brighter
+  than its *Alpha*.
+- **Borders, texts and glows on the icons and bars that the game draws lie on each other as in the *Display* tab's
+  list**, as in WeakAuras. Until now a glow could lie under the border and the texts although it comes after them.
+- In a Dynamic Group that closes up, the glows on the icons no longer stay away the first time they should show after
+  you have changed the group (its *Space*, its *Grow* ...) or updated it by an import.
+- The glow on a bar for health, mana and the like no longer goes away when you edit the bar or update it by an import
+  (it came back only after a `/reload`).
+- A *Pixel Glow* keeps its colour. Once an *Autocast Shine* glow had been on the screen, it mixed with what lies behind
+  it: yellow over a pink border came out white.
+- *Hide by the resource* now also hides a *Model* that is on the icon or bar.
+- On a Texture, or an icon shown for its time left, a border that a condition such as *In Combat* switches off no longer
+  comes up after the fight and stands there without the aura.
+- `/ea check` also asks whether the game still offers what this needs.
+
 ## 1.4.0 (2026-12-22)
 
 - **Icons on *Show On: Always* change with their aura, in combat too.** Conditions on *Aura(s) Found*, *Stacks* and

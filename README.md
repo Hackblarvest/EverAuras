@@ -25,13 +25,13 @@ names those of your own displays that are still blind in combat.
 |---|---|
 | **Buffs** on you, your pet, a group member (*Specific Unit* party1–4, raid1–40) and a friendly target or focus, and **debuffs** on an enemy target or focus, yours (*Own Only*) or anyone's, by spell **name** (every rank you know, re-resolved as you level) or exact spell ID — *show when present*, *show when missing*, or both (*Show On: Always*, on Icons). Debuffs on you, your pet and group members have rows of their own below | The engine draws them through Blizzard's `CustomAuraContainerTemplate`. "Missing" is rendered by geometry the engine controls, so the icon genuinely disappears while the aura is up. |
 | **Time left** — an icon that shows only while the aura has less (or more) than X seconds left (*Remaining Time* on *Show On: Aura(s) Found*), and the classic **"missing or about to run out"** icon (a *Missing* trigger plus *Found* + *Remaining Time* triggers, *Required for Activation: Any Triggers*) | The icon is engine-drawn text whose colour comes from a curve over the remaining time. The game evaluates the curve; the addon never reads the time. |
-| **Other triggers next to an aura trigger** — e.g. *in combat*, *target attackable*, *talent known* | With *All Triggers* (or a *Custom Function* that asks for every other trigger and any of the Aura triggers) the engine draws the aura part and WeakAuras evaluates the other triggers itself. That works for plain data, not for values that stay secret (see [Shown, but not checked](#shown-but-not-checked)). |
+| **Other triggers next to an aura trigger** — e.g. *in combat*, *target attackable*, *talent known* | With *All Triggers* (or a *Custom Function* that asks for every other trigger and any of the Aura triggers) the engine draws the aura part and WeakAuras evaluates the other triggers itself. That works for plain data, and for [health and resources](#health-and-resources) where the display never shows without them, not for the values that stay secret (see [Shown, but not checked](#shown-but-not-checked)). |
 | **Several auras at once** — a display with two or more Aura triggers and *Required for Activation: All Triggers* shows only while all of them match, *Aura(s) Found* or *Missing*, on one unit or several: an icon while your Bane of Agony, Corruption, Siphon Life and Curse of the Elements are all on the target, a warning while Corruption is up and Curse of the Elements is not, your buff together with a debuff on your target | The engine draws one of the auras, the one *Dynamic Information* names (by default the first Aura trigger's), inside a frame that hides everything outside it. That frame hangs on a chain of invisible aura containers, one for each other trigger, which the game makes thousands of pixels longer while that trigger's aura is up, so it lies on the display only while all of them match. The addon never learns which aura is up. |
 | **Manual Icon** (*Icon Source*) on engine-driven icons and Progress Bars: your own picture instead of the aura's (not in a Dynamic Group sorted by the time left) | The aura button lets go of its icon texture, which keeps the picture it is given and still shows and hides with the button. |
 | **Animated glow** on engine-driven icons, textures and bars — Button Glow, Pixel Glow, Autocast Shine and Proc Glow, with your colours and settings — shown only while the display is (aura present, missing, or running out; on a bar around the whole display, the bar or the icon, as its *Glow Anchor* says) | The glow runs inside a frame whose width the engine controls from the aura, so it is clipped away exactly when the icon is. Everything is created inside that frame, because Blizzard refuses to move frames into it, and everything moves by animation (Path, FlipBook), because the game refuses to let addon code re-position anything anchored to its aura frames while an aura is shown. For the last X seconds of an aura, a clip anchored to the fill edge of a bar the game sizes by the remaining time opens exactly when X seconds are left. A display with a missing and a time-left part chooses where the glow goes. |
 | **Start and Finish animations** on engine-driven Icons, Textures and plain Texts, *Preset* or custom (fade, slide, zoom): *Start* on a *Show On: Aura(s) Found* display when the aura is put on (also on each icon of a Dynamic Group sorted by the time left, when all its children have the same *Start*), *Finish* on an *Aura(s) Missing* display when the aura is put on and the display goes; the slide, zoom and fade of *Main* animations (in a packed Dynamic Group only the fade; in one sorted by the time left none, as the game draws the row) | An aura button plays the animation groups handed to it (`AddAuraShownAnimation`) each time it goes from hidden to shown, also in combat: a slot of ours on a Found display's aura shows when the aura comes, and so does a Missing display's group button, which is when that display goes. The game also redraws every aura button at combat start and end and on loot, so each animation plays on a copy of the display in a clip that is open only during the first seconds after the aura was put on: an invisible duration text counts the aura's elapsed time, formatted wide below that and narrow after, and the clip hangs on its end. Later redraws replay out of sight; after a *Start* the display's own drawing takes over. In a group sorted by the time left, the *Start* plays on a copy row: one more aura group of the same auras, sorted the same way on the same spot in front of the row, whose frames each hold such a copy (icon, swipe, border and the stacks) with the *Start* handed to the game, one for all frames (a frame cannot tell whose aura it shows, so all children need the same). The row's own frames stay shut for those first seconds behind the same kind of gate on their own duration text, so a `%p` text goes on a text twin, as with conditions on the time left (below). *Main* stays WeakAuras' own: it moves WeakAuras' display, on which the engine's drawing hangs. |
 | **WeakAuras' border on icons**: on *Show On: Aura(s) Found* icons (also packed or sorted in a Dynamic Group) and *Aura(s) Missing* icons, on looks of conditions, group copies and the *Start* and *Finish* animations' copies, with your edge, size, offset, colour and *Force pixel perfect scale*; conditions on stacks or the time left may change its colour (not in a group sorted by the time left) | WeakAuras' border is a frame on WeakAuras' display, which stays shown while the engine decides what is drawn: it framed an empty spot while the icon was gone, and could not follow a packed or sorted row. The engine draws it inside the aura button instead (on a Missing icon, in the Missing clip), in WeakAuras' edge file and backdrop pieces, so it shows and hides with the icon. *Show On: Always* icons keep WeakAuras' own border, as their icon is always there, unless a condition on the aura changes it or the icon's alpha: then each side has its own. Refresh icons and a few others keep WeakAuras' own too, which also shows while the icon is gone; an icon shown only for the time left and the "missing or about to run out" icon have none (see [What is lost](#what-is-lost)). |
-| **WeakAuras' border on Progress Bars**, on the part its *Border Anchor* names: *Full Bar*, *Background* (the bar beside the icon), *Icon*, or *Foreground*, which follows the fill as the aura runs out; also packed or sorted in a Dynamic Group and on looks of conditions, with your edge, size, offset, colour and *Force pixel perfect scale*; conditions on stacks or the time left may change its colour (not in a group sorted by the time left) | As on icons: WeakAuras' border framed an empty spot while the bar was gone, and could not follow a packed or sorted row. The engine draws it inside the bar's aura button, in WeakAuras' edge file and backdrop pieces, on the button (*Full Bar*), its bar, its icon or the bar's fill, so it shows and hides with the bar, just above the bar's texts. On *Foreground* the game moves the border with the fill; its edges keep the repeats of a full bar as it shrinks (no difference for an edge of one colour, WeakAuras' default). A border on another sub-element's area (a Tick's, the only other area WeakAuras offers) stays WeakAuras' own, as the Tick does; one on the *Icon* of a bar whose icon is off frames nothing, in WeakAuras too. |
+| **WeakAuras' border on Progress Bars**, on the part its *Border Anchor* names: *Full Bar*, *Background* (the bar beside the icon), *Icon*, or *Foreground*, which follows the fill as the aura runs out; also packed or sorted in a Dynamic Group and on looks of conditions, with your edge, size, offset, colour and *Force pixel perfect scale*; conditions on stacks or the time left may change its colour (not in a group sorted by the time left) | As on icons: WeakAuras' border framed an empty spot while the bar was gone, and could not follow a packed or sorted row. The engine draws it inside the bar's aura button, in WeakAuras' edge file and backdrop pieces, on the button (*Full Bar*), its bar, its icon or the bar's fill, so it shows and hides with the bar, at its place in the *Display* tab's list. On *Foreground* the game moves the border with the fill; its edges keep the repeats of a full bar as it shrinks (no difference for an edge of one colour, WeakAuras' default). A border on another sub-element's area (a Tick's, the only other area WeakAuras offers) stays WeakAuras' own, as the Tick does; one on the *Icon* of a bar whose icon is off frames nothing, in WeakAuras too. |
 | **Cooldown icons** with swipe and countdown, **progress bars** (with WeakAuras' bar gradient), and `%p` remaining-time text | Duration objects: the engine formats and animates values the addon cannot read. |
 | **Texts** for warnings and timers — "NO DEMON SKIN!" while a buff is missing, "Corruption: 12 s" while a DoT runs — plain text, `%p`, `%t`, `%s`, `%n`, also with other words (`Left: %p`, `x%s`), on several lines (a typed `\n`) and in WeakAuras' *Time Format* ("4" without the "s", tenths below a threshold, "1:05"), and time and stacks in one text (`%p (%s)`); the same as sub-texts of icons, bars and textures | WeakAuras' text is hidden and drawn again on the engine's aura button (Found) or in the Missing clip, in its font, size, outline, colour and width. So is a sub-text without the aura's values (words, a raid marker, `%n` / `%i` of the one tracked spell): it is drawn in the part that shows the display (the aura button, the Missing clip, a slot of its own on an icon shown while the aura runs out, the animations' copies), so it shows and hides with the display. On a bar, texture or progress texture the first lone `%n` is the game's name text while the aura is present; where the aura is absent, and for any further one, it is drawn as such a sub-text. Some stay WeakAuras' own, such as a rotated one and every one on a group trigger's display (see [What is lost](#what-is-lost)). Time inside other words is the engine's duration text with a format string ("Corruption: {}"); WeakAuras' *Time Format* becomes a rule formatter the game applies to the time (blank at 0, tenths below the threshold, whole seconds rounded up, minutes and seconds past a minute); stacks inside other words a rule formatter too (which leaves the number out at 0 stacks, as WeakAuras does). A Missing text's clip is sized by the engine's own measure of the text. Time and stacks in one text are two of the button's texts side by side: the duration text with the time and the words on its outer side, the stack count with the rest. The piece on the anchored side takes WeakAuras' point and the other hangs by one point on its end, so it follows as the game rewrites the first. Left and right anchored texts sit exactly; a centred one hangs the time by its own point, shifted by half an estimate of the stacks' width (the mean of the stacks' words without a number and with '3', measured on a hidden text of ours, as the game's own text widths are secret). |
 | **Textures** for procs and missing buffs (*Show On: Aura(s) Found* or *Missing*), with your texture, colour, rotation and mirror | Icons without a timer: a copy of the texture on the engine's aura button (Found) or in the Missing clip. The copy takes WeakAuras' own texture coordinates, so rotation and mirror match. |
@@ -48,6 +48,7 @@ names those of your own displays that are still blind in combat.
 | **Spell cooldowns**: *Show: On Cooldown*, *Not on Cooldown* or *Always*, conditions on *On Cooldown* and *Is Ready*, and the **global cooldown** | Exact, in combat too: whether a spell is ready is a field Blizzard left readable. The time left, the charges and the count are secret in combat; they are shown there, but not checked (see [Shown, but not checked](#shown-but-not-checked)). |
 | **Conditions on secret state** — e.g. *Is Ready (Secret)* → *Alpha (Boolean)* | The secret boolean goes straight to the game (`C_CurveUtil.EvaluateColorValueFromBoolean` turns it into the alpha or colour); the addon never sees it. |
 | **Range gate** on engine-driven displays — *only while the spell is in range of the unit* (e.g. Serpent Sting missing **and** target within 8–35 yd; not in a Dynamic Group sorted by the time left) | `C_Spell.IsSpellInRange` answers with a plain boolean on Forever, in combat too, and honours the spell's own min/max range. Sampled 5x per second; the display's own alpha, conditions and animations still apply on top. |
+| **Filters and conditions on health, mana, rage, focus and energy** — a "LOW HEALTH" text below 35%, an icon while your target is below 20%, a mana bar that turns red below 20% and is gone while it is full, an icon that is grey until you have the rage for it | The game keeps these amounts secret, your own too, so the game compares them: `UnitHealthPercent` and `UnitPowerPercent` take a curve with a step at each of your thresholds and hand back a secret alpha or colour for the display. What can depend on them: [Health and resources](#health-and-resources). |
 | **Resource bars and text** (mana, rage, energy), plus *hide while full*, *hide at or above / below X%* (a "LOW MANA" text, also on Textures and Progress Textures) and *colour below a threshold* | The values are secret, even your mana out of combat. The engine draws them, and `UnitPowerPercent` with a curve lets the game make the comparison and hand back a secret alpha or colour. |
 | **Five Second Rule** timer for mana users | Started by your own mana-costing casts (spell id and cost are readable); regen resumes exactly 5 s later. |
 | **Debuffs on you** (Weakened Soul, Forbearance, Recently Bandaged ...) | Blizzard does not let an addon's aura display pick debuffs on friendly units by spell, in combat or out (a few never-secret ones excepted). So such a display stays with WeakAuras, which sees the debuff out of combat only, and EverAuras says so. With *Match debuffs on you by their properties* (Display tab) it learns the debuff's fingerprint (duration, dispel type and the flags Blizzard does allow) the first time it lands on you out of combat and matches on that, marked as an approximation. |
@@ -55,23 +56,68 @@ names those of your own displays that are still blind in combat.
 | **Sounds on show / hide** that play when the aura comes or goes, also in combat | An engine-driven display's WeakAuras state never changes, so its sounds are handed to the game (`C_UnitAuras.AddAuraSound`), which plays them itself when the aura is added or removed. It takes a renewed aura for one that is removed and one that is added, so the sounds for auras on you are EverAuras' own outside of fights, where it can read them; elsewhere your own cast and a loading screen take the sounds they would set off away for a moment. Sounds need spell ids: displays by dispel type use the spell lists taken from the game's own spell tables (`tools/gen_dispel_data.py`, `ForeverDispelData.lua`) plus every typed aura EverAuras could read out of combat. The game clears them on a `/reload` (EverAuras checks, and removes any it finds kept), and takes new ones at once, also in combat and in instances, but none in a boss fight: there the display keeps the ones it has and asks again later. |
 | **Countdown numbers on aura icons** match Blizzard's buff frame | The Cooldown swipe's own numbers round up; aura icons get a countdown formatter that rounds down like the buff frame (minutes over 90 s). Spell cooldown icons keep the action-bar style. |
 | **Masque** can stay loaded — it only matters for Icons: an Icon can be engine-driven once it, or all of EverAuras, is disabled in Masque's *Skin Settings* (then `/reload`) | Masque skins only Icons, and its skin sits on WeakAuras' own button, which the engine's icon is not. An Icon that Masque does skin stays with WeakAuras, blind to auras in combat, and says so on its Display tab. |
-| **Imports** from WeakAuras, M33kAuras and **ForeverAuras**, also auras whose custom code calls old API names (`GetItemInfo`, `GetSpellInfo`, `GetSpellCooldown`, `GetCurrencyInfo` ...) | The Forever client ships no deprecated-API fallbacks. Inside aura code only, a missing old name falls back to its modern `C_Item` / `C_Spell` / `C_CurrencyInfo` home with the old return values; a real global always wins. Auras exported from current M33kAuras (internal version 90) import too. ForeverAuras strings (their own data version 91) are brought onto EverAuras' data at import: their aura trigger becomes the Aura trigger (drawn by the engine), their flow groups Dynamic Groups, their class load *Class*, and conditions on a resource percentage the power gate; one chat line names what has no counterpart here. Only the aura data is translated. A trigger of a kind EverAuras does not have, such as *Range Check*, checks nothing here; the Display tab names it. |
+| **Imports** from WeakAuras, M33kAuras and **ForeverAuras**, also auras whose custom code calls old API names (`GetItemInfo`, `GetSpellInfo`, `GetSpellCooldown`, `GetCurrencyInfo` ...) | The Forever client ships no deprecated-API fallbacks. Inside aura code only, a missing old name falls back to its modern `C_Item` / `C_Spell` / `C_CurrencyInfo` home with the old return values; a real global always wins. Auras exported from current M33kAuras (internal version 90) import too. ForeverAuras strings (their own data version 91) are brought onto EverAuras' data at import: their aura trigger becomes the Aura trigger (drawn by the engine), their flow groups Dynamic Groups, and their class load *Class*; one chat line names what has no counterpart here. Only the aura data is translated. A trigger of a kind EverAuras does not have, such as *Range Check*, checks nothing here; the Display tab names it. |
 | **Plain data**: spell usable (incl. reactive abilities such as Overpower or Mongoose Bite), spell in range, item cooldowns, weapon enchants, your swing timer, your own and your pet's casts, combat, talents, whether your target can be attacked | Addons may read these, in combat too, so WeakAuras' own triggers work, alone or next to an Aura trigger. |
 | **Casts of other units** (target, focus, a boss, nameplates, group members): the cast's name, icon and progress | The game keeps them secret, out of combat too, but a *Cast* trigger can hand them to the display unread, the progress as a duration object. So a cast can be shown, but not checked: leave the filters on its name, spell ID, time and *Interruptible* unticked (see [Shown, but not checked](#shown-but-not-checked)). |
 | **Crowd Controlled** — a display while you are stunned, feared, silenced, rooted or otherwise crowd controlled, with the game's own text (`%n`: "Stunned", "Rooted" ...), the spell, its icon and the time left (swipe, bar, `%p`) | The game keeps the details of a crowd control secret from addons, but not how many are on you. The trigger hands the details to the display as they are, the time left as the game's duration object, so nothing is compared. Which kind of crowd control it is cannot be read: with *Specific Type* ticked the display does not show, whatever type or *Interrupt School* you pick, and with *Inverse* it shows only while no crowd control is on you. Conditions on *Specific Type*, *Interrupt School*, *Name* (the game's text), *Spell Name*, *Spell Id*, *Remaining Duration* or *Total Duration* do not match. |
-| Everything **M33kAuras** brings to Forever: Talent, Game Mode (PvE, PvP, RP, Hardcore), PvP Flagged and On Taxi loads; the Talent Known trigger; Health, Character Stats, Totem and Threat triggers as far as the game lets addons go (see [Shown, but not checked](#shown-but-not-checked)); an encounter browser for Forever's dungeons and raids; a list of the auras, cooldowns and casts Blizzard keeps readable in combat (*Browse never-secret auras*) | Upstream's own Forever support. EverAuras is rebuilt on top of it (`tools/UPSTREAM`), and its patches only add what upstream does not do. |
+| Everything **M33kAuras** brings to Forever: Talent, Game Mode (PvE, PvP, RP, Hardcore), PvP Flagged and On Taxi loads; the Talent Known trigger; Character Stats, Totem and Threat triggers as far as the game lets addons go (see [Shown, but not checked](#shown-but-not-checked)); an encounter browser for Forever's dungeons and raids; a list of the auras, cooldowns and casts Blizzard keeps readable in combat (*Browse never-secret auras*) | Upstream's own Forever support. EverAuras is rebuilt on top of it (`tools/UPSTREAM`), and its patches only add what upstream does not do. |
+
+### Health and resources
+
+The game keeps the health, mana, rage, focus and energy of everybody secret, your own too, in combat and out of it.
+EverAuras never learns them. It hands the game your thresholds, and the game answers with an alpha or a colour that goes
+straight onto the display. So WeakAuras' own settings on these amounts work, also in the auras you import:
+
+- **Filters** on the *Trigger* tab: *Health*, *Health (%)*, *Health Deficit*, *Power*, *Power (%)* and *Power Deficit*,
+  for you, your pet, your target and focus, group members, bosses and nameplates
+- **Conditions** on them. They change the alpha, the colours, *Desaturate*, and which texts, borders, glows, ticks and
+  textures of a display show, also inside *All of* and *Any of*, after an *Else If*, together with *In Combat* and other
+  checks, and by whether such a trigger is active
+
+What only the game knows has its limits. The Display tab names the ones you meet:
+
+- An amount instead of a percentage (*Health* below 500) needs the unit's maximum, which the game does not tell for
+  creatures, NPC companions included. For those use *Health (%)* and *Power (%)*. A filter on an amount of a resource
+  works for you, your pet and the players of your group
+- The game can put two such amounts together, such as your mana and your target's health, to hide a display when either
+  of them says so (put the condition that hides it last; *Hide by the resource* counts as one amount). It cannot show or
+  dim one when either does: make a display for each. A colour, a text or any other part of the display can depend on one
+  amount
+- A condition on them cannot change a size, a position, the words of a text, a glow's own colour or the colours of a bar
+  with a gradient: use two displays with opposite filters for that. Nor can it play a sound, send a message or run code.
+  On a display for an aura, only the alpha and one glow of what the game draws can follow it (see
+  [What is lost](#what-is-lost))
+- Only the game knows when a display with such a filter is seen. So it is without sounds, messages and glows on other
+  frames, and its custom code, its *Start* and *Finish* animations and *Since Active* go as they would without the
+  filter. (A sound file on a display that shows an aura the game draws still plays as the aura comes or goes.) In a
+  Dynamic Group its place stays open while it is hidden, it does not count for the *Limit*, and the border of a group
+  does not come up for it alone. Its tooltip (*Tooltip on Mouseover*) comes up under the mouse also while it is hidden
+- With *Any Triggers* or a *Custom Function* such a filter works beside other triggers (rage below 20%, or in combat),
+  but not where either of two amounts is enough, under a `not`, or beside an Aura trigger. One on a resource does not
+  work there in a Dynamic Group either, nor on a display with actions, sounds or *Start* and *Finish* animations, nor in
+  front of a trigger of another kind, such as a spell's cooldown (put it behind that one, or pick a trigger under
+  *Dynamic Information*). A filter that the display never shows without, such as the third trigger's in
+  `(t[1] or t[2]) and t[3]`, works in all of these. Where a filter does not work, one on health is skipped and one on a
+  resource never matches
+- A trigger on several units, such as *Nameplate*, has to be the one picked under *Dynamic Information*
+- With *Any Triggers* a bar or a text shows the amount also while only another trigger shows the display. And where a
+  trigger behind it is on several units, the display shows once and not on each of them: pick that trigger under *Dynamic
+  Information* for that
+- A unit without the resource counts as one at 0%. Tick *Only if Primary* to leave those out
+- *Model* displays take no such filter. A Model inside another display hides with it, but goes by only one amount where
+  two can hide the display (*Hide by the resource* counts as one)
+- The cooldown swipe of an Icon does not show such an amount: a Progress Bar, a Progress Texture or a text does
 
 ### Shown, but not checked
 
 Some values stay secret from every addon on Forever. A display can still show most of them, because the game draws
-them, but no filter and no condition can check them: a filter on one is skipped or never matches, a condition on one
-never matches. The Display tab says where that happens to you. A few spells are exceptions: *Browse never-secret
-auras*, *cooldowns* or *casts* in the trigger options lists them.
+them, but EverAuras cannot check them: a filter on one is skipped or never matches, a condition on one never matches.
+(Health and resources are different: the game compares those itself, see above.) The Display tab says where that happens to
+you. A few spells are exceptions: *Browse never-secret auras*, *cooldowns* or *casts* in the trigger options lists them.
 
 | Value | What to expect, and what to use instead |
 |---|---|
-| **Health and absorbs** of any unit, your own too, at all times | A bar, a ring or a text shows them. There is no health filter, and one saved in an imported aura is ignored: an imported "LOW HEALTH" display on you shows all the time. |
-| **Mana, rage, focus and energy**, your own too, at all times | The *Power* trigger's filters and conditions on the amount do not match (combo points are readable). Use *Power (WoW: Forever)* on the Display tab of Icons, Progress Bars, Progress Textures, Textures and Texts instead: hide the display while the resource is full, at or above X% or below X%, or colour an Icon or a bar below X%. |
+| **Absorbs, heal absorbs and alternate power** of any unit, your own too, at all times | A bar, a ring or a text shows them. A filter on absorbs is skipped, one on alternate power does not match, and conditions on them never match (combo points are readable). |
 | **Casts of other units**, at all times: which spell it is, whether it can be interrupted, the time left | A *Cast* trigger shows every cast of the unit. With *Name(s)*, *Exact Spell ID(s)*, *Interruptible* or *Remaining Time* ticked it shows only the few spells Blizzard leaves readable. |
 | **Your spells' cooldowns**, in combat: the time left, the charges, the count | Swipe, countdown and count are shown, and *On Cooldown* and *Is Ready* can be checked; a spell with charges counts as ready there while it has one left. *Remaining Time*, *Spell Count* and the *Charges* of a spell that has them cannot be checked. |
 | **Totems**, in combat: which one it is, the time left | Pick the totem by *Totem Number* (one for each element): that shows it there too, with its icon and time. A trigger by name, icon, spell ID or *Remaining Time* does not show there. |
@@ -84,8 +130,8 @@ auras*, *cooldowns* or *casts* in the trigger options lists them.
 | **Raid marks**, and whether a unit is *In Range* | Never told to addons. A filter that an imported aura still has is skipped. |
 | **The combat log** | Addons get none of it: *Combat Log* triggers, *Multi-target* and custom code on `COMBAT_LOG_EVENT_UNFILTERED` never fire. Use *Spell Cast Succeeded* for your own casts and *Spell Usable* for abilities such as Overpower. |
 
-Custom code may show such a value, but it stops with an error when it compares it or calculates with it. EverAuras
-then names the aura and the code.
+Custom code may show such a value, and health and mana too, but it stops with an error when it compares it or calculates
+with it. EverAuras then names the aura and the code.
 
 ## Official auras
 
@@ -107,6 +153,7 @@ then names the aura and the code.
    `EverAurasModelPaths` (an `EverAurasTemplates` folder from 0.8.0 or earlier never loaded and can be
    deleted). Textures in auras imported from WeakAuras, M33kAuras
    or ForeverAuras are pointed at EverAuras' own copy of the same media automatically.
+   If the game is running while you update EverAuras, restart it afterwards: a `/reload` does not find new files.
    Upgrading from 0.4.0 or earlier: delete the `M33Auras` and `WeakAuras` folders those zips added, if the
    addon list calls them "EverAuras Settings Migration" (other addons use the same folder names).
 3. In game: `/ea` (or `/everauras`, `/wa`).
@@ -247,11 +294,22 @@ most of the ones you use.
     conditions on *Stacks*, and such conditions that combine several checks (*All of*, *Any of*) or compare the time
     with `!=`
   - Such conditions that need more than four looks or compare the time with `=`, and the changes they make besides the
-    look (a size, a position, a sound)
+    look (a size, a position, a sound). One that is not drawn, or that changes nothing, does not hold back an *Else If*
+    behind it
+  - Such conditions beside others, such as *In Combat*: an *Else If* between the two does not count, their alphas are
+    multiplied (0.5 and 0.5 make 0.25), and they cannot make the display brighter than the *Alpha* of the Display tab.
+    Where one on health or a resource would come out wrong that way, the alpha does not follow it. A text of your own
+    words that both change follows only the others, one with the aura's time or stacks only the conditions on the aura.
+    A border, a glow or a text of your own words that the others change is not dimmed along with the display. (For
+    *Show On: Always* icons see below)
   - Conditions on something else than the aura (*In Combat*, another trigger): of their changes only the alpha, the
     size and the position reach what the game draws (in a packed Dynamic Group only the alpha, in one sorted by the
     time left and on the members' unit frames none). For another look, duplicate the display and let that trigger or
     the Load tab decide which of the two shows
+  - Conditions on health or a resource: of their changes only the alpha and one glow reach what the game draws, the glow
+    only where no other is on. On party and raid displays, on icons that show for the time left, and on displays with a
+    *Stack Count* or conditions on *Stacks* or *Remaining Duration* only the alpha does, in a group sorted by the time
+    left and on the members' unit frames nothing. For another look, use two displays with opposite filters on the amount
   - On *Show On: Always* icons, what conditions on the aura do to a size, a position, a Texture, Model or Tick on the
     icon, or a text that only WeakAuras can write (`%c`, another trigger's time, one that is rotated or moved more than
     150 px): with the aura you see those as without it. A condition that asks for the aura and for something else at
@@ -309,17 +367,23 @@ most of the ones you use.
     member's place, on unit frames none at all)
   - A bar's border on a Tick's area: it stays WeakAuras' own, and is hidden in a group sorted by the time left
   - Conditions on the border in a group sorted by the time left (every frame has the first child's border)
-  - WeakAuras' order of sub-elements around the border the engine draws: wherever the list has it, it lies above the
-    texts the engine draws and under the glow. Sub-elements that stay WeakAuras' own lie above the engine's texts and
-    border (behind the display, if they are listed before *Background*)
-  - In a WeakAuras group without *Flat Framelevels*: an engine-driven display's border, glow and the copy its
-    *Start* animation plays, and the sub-elements that stay WeakAuras' own, can lie over a later child of the
-    group where they overlap
+  - WeakAuras' order of sub-elements, in a few places. The texts the engine draws lie together, where the last of them
+    stands in the list. The glow lies above the border and the texts on a display with a *Start* animation, on one for a
+    missing aura whose glow health or a resource switches on, and on the copies of *Auto-Clone* for *All*. What the
+    engine draws lies on the icon or the bar also when it is listed before *Background* (on a bar, before *Foreground*).
+    The copies for the members of your group keep the order of up to three elements. In a group sorted by the time left
+    the time lies above all of an icon that has a *Start* animation, or that changes its colour or its glow by the time
+    left. Sub-elements that stay WeakAuras' own lie above all the engine draws (behind the display, if they are listed
+    before *Background*) on a display with a *Stack Count* or *Remaining Time*, with conditions on them, with a *Start*
+    animation, with a group trigger, for a missing aura or for several auras at once (*All Triggers*)
+  - In a WeakAuras group without *Flat Framelevels*: an engine-driven display's texts, border and glow, the sub-elements
+    that stay WeakAuras' own, and the copies of a group trigger can lie over a later child of the group where they
+    overlap
   - The border of Textures, Progress Textures and Models, of an icon shown only for the time left, of the
     "missing or about to run out" icon, and of an icon with a glow for its last seconds whose border a
-    condition WeakAuras applies itself changes: WeakAuras' own is hidden and the engine draws none (a
-    condition WeakAuras applies itself that turns the border's *Visibility* on still shows WeakAuras' own,
-    also while nothing is drawn)
+    condition WeakAuras applies itself changes: WeakAuras' own is hidden and the engine draws none (where
+    the border is off on the *Display* tab and such a condition turns its *Visibility* on, WeakAuras' own
+    shows, also while nothing is drawn)
   - A glow or a text that a condition WeakAuras applies itself switches on (for example one on *In Combat*): it stays
     WeakAuras' own and shows also while nothing is drawn (a text with the aura's time or stacks stays hidden, unless the
     condition gives it other words). Switch it on on the Display tab instead
@@ -350,8 +414,8 @@ most of the ones you use.
   - In a group sorted by the time left, every child is drawn in the first one's look, with its *Remaining
     Duration* conditions but each with its aura's own icon (no *Manual Icon*), and *Animated Expand and
     Collapse* is not played; a child that looks different (size, colour, zoom, sub-elements ...) keeps the
-    group from being sorted, and so do vertical Progress Bars, an aura picked without a spell (by *Debuff Type*), and a
-    first child whose time text names its spell (`%n: %p`)
+    group from being sorted, and so do vertical Progress Bars, an aura picked without a spell (by *Debuff Type*), a filter
+    on health or a resource, and a first child whose time text names its spell (`%n: %p`)
   - In a group sorted by the time left, *Remaining Duration* conditions that change more than the colour, the glow and
     the `%p` text's colour; on Progress Bars all but those that only colour the `%p` text; and every one of them when
     the first child shows the time and the stacks in one text (`%p (%s)`)
