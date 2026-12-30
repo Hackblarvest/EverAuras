@@ -1053,6 +1053,21 @@ end
          '        if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever: no calculating with them\n'
          '        local progress = 0\n'),
     ],
+    # The glow of a Progress Bar is started before it is hung on the bar, so without a size, and is left to the change of size that comes with its place. The game tells of
+    # one only where the size is another than before: a bar that was edited, or imported over, went without its glow until a reload, unless a condition lit it again.
+    "M33kAuras/SubRegionTypes/Glow.lua": [
+        ('      parent:AnchorSubRegion(region, "area", data.anchor_area)\n',
+         '      parent:AnchorSubRegion(region, "area", data.anchor_area)\n'
+         '      if region.glow then region:SetVisible(true) end -- Forever: it had no size as it was started\n'),
+    ],
+    # The library takes the lines of a Pixel Glow and the sparks of an Autocast Shine out of one pool, and the sparks alone add their light to what lies behind them.
+    # Lines made of former sparks did so too: a yellow glow on a pink border came out white.
+    "M33kAuras/Libs/LibCustomGlow-1.0/LibCustomGlow-1.0.lua": [
+        ('    tex:Hide()\n    tex:ClearAllPoints()\nend\nlocal GlowTexPool',
+         '    tex:Hide()\n    tex:ClearAllPoints()\n'
+         '    tex:SetBlendMode("BLEND") -- Forever: the sparks of an Autocast Shine have another\n'
+         'end\nlocal GlowTexPool'),
+    ],
     # DBM Timer and Boss Mod Timer with 'Message' or 'ID' ticked compare what DBM hands over with the option. DBM puts the game's names
     # into its texts, and a text made from a secret name is secret itself: comparing or searching it is a Lua error. Upstream leaves
     # such bars of BigWigs out altogether; here only the filter does not match, so a trigger without one still shows the bar.
@@ -1290,6 +1305,8 @@ CHECKS = {
     "M33kAuras/SubRegionTypes/CircularProgressTexture.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
     "M33kAuras/SubRegionTypes/LinearProgressTexture.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
     "M33kAuras/SubRegionTypes/StopMotion.lua": ["if hasanysecretvalues(progressData.value, progressData.total) then return end -- Forever"],
+    "M33kAuras/SubRegionTypes/Glow.lua": ["if region.glow then region:SetVisible(true) end -- Forever: it had no size as it was started"],
+    "M33kAuras/Libs/LibCustomGlow-1.0/LibCustomGlow-1.0.lua": ['tex:SetBlendMode("BLEND") -- Forever'],
     "M33kAuras/BossMods.lua": ['if (message and message ~= "" and operator and issecretvalue(v.message)) or '],
     "M33kAuras/Conditions.lua": ["stateVariableCheck = stateVariableCheck .. timerSecretCheck\n",
         '"] and " .. timerSecretCheck .. "true " .. andNotPaused -- Forever', "Private.ForeverConditions(checkConditionsFunc, data)",
